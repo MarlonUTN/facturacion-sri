@@ -5,7 +5,18 @@ class ClienteSerializer(serializers.Serializer):
     tipo_identificacion = serializers.CharField(max_length=2, default='07')
     identificacion = serializers.CharField(max_length=20, default='9999999999999')
     razon_social = serializers.CharField(max_length=300, default='CONSUMIDOR FINAL')
-    direccion = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    direccion = serializers.CharField(max_length=300, required=False, allow_blank=True, allow_null=True, default='')
+    email = serializers.EmailField(required=False, allow_blank=True, allow_null=True, default='')
+    telefono = serializers.CharField(max_length=30, required=False, allow_blank=True, allow_null=True, default='')
+
+    def validate_direccion(self, value):
+        return value or ''
+
+    def validate_email(self, value):
+        return (value or '').strip()
+
+    def validate_telefono(self, value):
+        return (value or '').strip()
 
 
 class ItemVentaSerializer(serializers.Serializer):
@@ -35,3 +46,14 @@ class EmitirComprobanteSerializer(serializers.Serializer):
     cliente = ClienteSerializer(required=False)
     items = ItemVentaSerializer(many=True)
     pagos = PagoSerializer(many=True)
+
+
+class ReenviarCorreoSerializer(serializers.Serializer):
+    """
+    Body opcional para POST /api/comprobantes/<id>/reenviar-correo/.
+    Si 'email' no se envia, se usa comprobante.email_comprador.
+    """
+    email = serializers.EmailField(required=False, allow_blank=False)
+
+    def validate_email(self, value):
+        return value.strip()

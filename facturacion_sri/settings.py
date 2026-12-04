@@ -156,11 +156,52 @@ STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 
-# Email
-# https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
+# Email (soporte dual: Gmail API por HTTPS :443 para Render Free, SMTP estandar o consola)
+# Nota Django 6.1+: MAILERS reemplaza los antiguos atributos EMAIL_* en settings.py
+# (definir ambos en mayusculas lanza ImproperlyConfigured), por lo que leemos las
+# variables de entorno EMAIL_* en variables privadas y alimentamos MAILERS['default'].
+
+_email_backend = config(
+    'EMAIL_BACKEND',
+    default='django.core.mail.backends.console.EmailBackend',
+)
+_email_host = config('EMAIL_HOST', default='smtp.gmail.com')
+_email_port = config('EMAIL_PORT', default=587, cast=int)
+_email_use_tls = config('EMAIL_USE_TLS', default=True, cast=bool)
+_email_host_user = config('EMAIL_HOST_USER', default='')
+_email_host_password = config('EMAIL_HOST_PASSWORD', default='')
+_email_timeout = config('EMAIL_TIMEOUT', default=10, cast=int)
+
+DEFAULT_FROM_EMAIL = config(
+    'DEFAULT_FROM_EMAIL',
+    default=_email_host_user or 'Facturacion Electronica <noreply@localhost>',
+)
+EMAIL_DEFAULT_TIMEOUT = _email_timeout
+
+GMAIL_CLIENT_ID = config('GMAIL_CLIENT_ID', default='')
+GMAIL_CLIENT_SECRET = config('GMAIL_CLIENT_SECRET', default='')
+GMAIL_REFRESH_TOKEN = config('GMAIL_REFRESH_TOKEN', default='')
+
+_default_mailer = {
+    'BACKEND': _email_backend,
+}
+if _email_backend == 'django.core.mail.backends.smtp.EmailBackend':
+    _default_mailer['OPTIONS'] = {
+        'host': _email_host,
+        'port': _email_port,
+        'username': _email_host_user,
+        'password': _email_host_password,
+        'use_tls': _email_use_tls,
+        'timeout': _email_timeout,
+    }
+elif _email_backend == 'core.mail_backends.GmailAPIEmailBackend':
+    _default_mailer['OPTIONS'] = {
+        'client_id': GMAIL_CLIENT_ID,
+        'client_secret': GMAIL_CLIENT_SECRET,
+        'refresh_token': GMAIL_REFRESH_TOKEN,
+        'timeout': _email_timeout,
+    }
 
 MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
+    'default': _default_mailer,
 }

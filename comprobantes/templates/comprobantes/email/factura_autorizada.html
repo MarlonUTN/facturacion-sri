@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Factura Electrónica {{ numero_factura }}</title>
+</head>
+<body style="margin:0; padding:0; background-color:#f4f6f8; font-family:Arial, Helvetica, sans-serif; color:#1f2937;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f8; padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px; width:100%; background-color:#ffffff; border-radius:8px; overflow:hidden; border:1px solid #e5e7eb;">
+          <tr>
+            <td style="background-color:#1e293b; color:#ffffff; padding:20px 24px;">
+              <h1 style="margin:0; font-size:18px; font-weight:bold;">{{ nombre_emisor }}</h1>
+              <p style="margin:4px 0 0 0; font-size:13px; color:#cbd5e1;">RUC: {{ emisor.ruc }} &bull; Comprobante Electrónico SRI</p>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:24px;">
+              <p style="margin:0 0 16px 0; font-size:14px; line-height:1.5;">
+                Estimado/a <strong>{{ comprobante.razon_social_comprador }}</strong>,
+              </p>
+              <p style="margin:0 0 20px 0; font-size:14px; line-height:1.5; color:#4b5563;">
+                Adjunto a este mensaje encontrará su factura electrónica autorizada por el Servicio de Rentas Internas (SRI) en formatos <strong>PDF (RIDE)</strong> y <strong>XML</strong>.
+              </p>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse; border:1px solid #e5e7eb; border-radius:6px; font-size:13px;">
+                <tr style="background-color:#f8fafc;">
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb; color:#64748b; width:40%;">Factura No.</td>
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb; font-weight:bold; color:#0f172a;">{{ numero_factura }}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb; color:#64748b;">Identificación Cliente</td>
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb;">{{ comprobante.identificacion_comprador }}</td>
+                </tr>
+                <tr style="background-color:#f8fafc;">
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb; color:#64748b;">Fecha de Emisión</td>
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb;">{{ fecha_emision }}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb; color:#64748b;">Fecha de Autorización</td>
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb;">{{ fecha_autorizacion }}</td>
+                </tr>
+                <tr style="background-color:#f8fafc;">
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb; color:#64748b;">Ambiente</td>
+                  <td style="padding:10px 14px; border-bottom:1px solid #e5e7eb;">{{ ambiente_texto }}</td>
+                </tr>
+                <tr>
+                  <td style="padding:12px 14px; border-bottom:1px solid #e5e7eb; color:#0f172a; font-weight:bold;">Valor Total</td>
+                  <td style="padding:12px 14px; border-bottom:1px solid #e5e7eb; font-size:16px; font-weight:bold; color:#0f172a;">${{ importe_total }}</td>
+                </tr>
+                <tr style="background-color:#f8fafc;">
+                  <td colspan="2" style="padding:10px 14px;">
+                    <div style="color:#64748b; font-size:11px; margin-bottom:4px;">CLAVE DE ACCESO / AUTORIZACIÓN:</div>
+                    <div style="font-family:Consolas, Monaco, monospace; font-size:11px; word-break:break-all; color:#334155;">{{ numero_autorizacion }}</div>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:20px 0 0 0; font-size:12px; color:#6b7280; line-height:1.5;">
+                Archivos adjuntos: <strong>{{ nombre_pdf }}</strong> y <strong>{{ nombre_xml }}</strong>.
+              </p>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="background-color:#f8fafc; padding:14px 24px; border-top:1px solid #e5e7eb; font-size:11px; color:#94a3b8; text-align:center;">
+              Este es un correo automático de facturación electrónica. Por favor conserve sus comprobantes.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

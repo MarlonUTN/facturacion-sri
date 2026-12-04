@@ -99,6 +99,10 @@ def construir_xml_factura(emisor, comprobante, detalles, resumen_por_tarifa, for
     from django.conf import settings
 
     campos_adicionales = []
+    if getattr(comprobante, 'email_comprador', ''):
+        campos_adicionales.append(('Email', comprobante.email_comprador))
+    if getattr(comprobante, 'telefono_comprador', ''):
+        campos_adicionales.append(('Telefono', comprobante.telefono_comprador))
     if comprobante.referencia_externa:
         campos_adicionales.append(('ReferenciaPOS', comprobante.referencia_externa))
 

@@ -125,7 +125,9 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
     tipo_id = cliente.get('tipo_identificacion', '07')
     identificacion = cliente.get('identificacion', '9999999999999')
     razon_social = cliente.get('razon_social', 'CONSUMIDOR FINAL')
-    direccion = cliente.get('direccion', '')
+    direccion = cliente.get('direccion', '') or ''
+    email_comprador = (cliente.get('email') or '').strip()
+    telefono_comprador = (cliente.get('telefono') or '').strip()
 
     # --- 4. Secuencial + clave de acceso (dentro de una transaccion para
     #         que el incremento del secuencial sea atomico) ---
@@ -150,6 +152,8 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
                 identificacion_comprador=identificacion,
                 razon_social_comprador=razon_social,
                 direccion_comprador=direccion,
+                email_comprador=email_comprador,
+                telefono_comprador=telefono_comprador,
                 total_sin_impuestos=totales['total_sin_impuestos'],
                 total_iva=totales['total_iva'],
                 importe_total=totales['importe_total'],
@@ -320,6 +324,10 @@ def _aplicar_resultado_sri(comprobante: Comprobante, resultado_sri: dict):
 
     comprobante.save()
 
+    if comprobante.estado == Comprobante.ESTADO_AUTORIZADO and not comprobante.email_sent:
+        from comprobantes.services.email_service import encolar_envio_correo_factura
+        encolar_envio_correo_factura(comprobante)
+
 
 def _serializar_resultado(comprobante: Comprobante) -> dict:
     return {
@@ -330,5 +338,10 @@ def _serializar_resultado(comprobante: Comprobante) -> dict:
         'numero_autorizacion': comprobante.numero_autorizacion,
         'importe_total': str(comprobante.importe_total),
         'mensaje_error': comprobante.mensaje_error,
+        'email_comprador': comprobante.email_comprador,
+        'telefono_comprador': comprobante.telefono_comprador,
+        'email_sent': comprobante.email_sent,
+        'email_sent_at': comprobante.email_sent_at.isoformat() if comprobante.email_sent_at else None,
+        'email_error': comprobante.email_error,
         'xml_firmado': comprobante.xml_firmado,
     }

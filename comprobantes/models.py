@@ -37,6 +37,8 @@ class Comprobante(models.Model):
     identificacion_comprador = models.CharField(max_length=20, default='9999999999999')
     razon_social_comprador = models.CharField(max_length=300, default='CONSUMIDOR FINAL')
     direccion_comprador = models.CharField(max_length=300, blank=True)
+    email_comprador = models.EmailField(max_length=254, blank=True)
+    telefono_comprador = models.CharField(max_length=30, blank=True)
 
     total_sin_impuestos = models.DecimalField(max_digits=12, decimal_places=2)
     total_iva = models.DecimalField(max_digits=12, decimal_places=2)
@@ -50,6 +52,10 @@ class Comprobante(models.Model):
     numero_autorizacion = models.CharField(max_length=49, blank=True)
     fecha_autorizacion = models.DateTimeField(null=True, blank=True)
     mensaje_error = models.TextField(blank=True)
+
+    email_sent = models.BooleanField(default=False)
+    email_sent_at = models.DateTimeField(null=True, blank=True)
+    email_error = models.TextField(blank=True)
 
     creado_en = models.DateTimeField(auto_now_add=True)
     actualizado_en = models.DateTimeField(auto_now=True)

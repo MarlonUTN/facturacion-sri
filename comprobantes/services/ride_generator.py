@@ -114,6 +114,14 @@ def generar_ride(emisor, comprobante, detalles) -> bytes:
     if comprobante.direccion_comprador:
         datos_comprador.append([Paragraph(f'<b>Dirección:</b> {comprobante.direccion_comprador}', estilo_normal)])
 
+    contacto_partes = []
+    if getattr(comprobante, 'email_comprador', ''):
+        contacto_partes.append(f'<b>Email:</b> {comprobante.email_comprador}')
+    if getattr(comprobante, 'telefono_comprador', ''):
+        contacto_partes.append(f'<b>Teléfono:</b> {comprobante.telefono_comprador}')
+    if contacto_partes:
+        datos_comprador.append([Paragraph('    '.join(contacto_partes), estilo_normal)])
+
     tabla_comprador = Table(datos_comprador, colWidths=[180 * mm])
     tabla_comprador.setStyle(TableStyle([
         ('BOX', (0, 0), (-1, -1), 0.5, colors.black),

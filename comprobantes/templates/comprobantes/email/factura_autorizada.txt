@@ -1,0 +1,19 @@
+Estimado/a {{ comprobante.razon_social_comprador }},
+
+{{ nombre_emisor }} (RUC: {{ emisor.ruc }}) le informa que se ha emitido su comprobante electronico autorizado por el SRI.
+
+Detalle del comprobante:
+- Tipo de documento: FACTURA
+- Numero: {{ numero_factura }}
+- Fecha de emision: {{ fecha_emision }}
+- Fecha de autorizacion: {{ fecha_autorizacion }}
+- Ambiente: {{ ambiente_texto }}
+- Clave de acceso: {{ comprobante.clave_acceso }}
+- Numero de autorizacion: {{ numero_autorizacion }}
+- Valor total: ${{ importe_total }}
+
+Adjunto a este correo encontrara:
+1. {{ nombre_pdf }} (Representacion Impresa - RIDE)
+2. {{ nombre_xml }} (Comprobante electronico XML autorizado)
+
+Este mensaje fue generado automaticamente, por favor conserve sus archivos adjuntos como respaldo tributario.
