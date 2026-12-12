@@ -15,7 +15,7 @@ class DetalleComprobanteInline(admin.TabularInline):
 @admin.register(Comprobante)
 class ComprobanteAdmin(admin.ModelAdmin):
     list_display = (
-        'secuencial', 'emisor', 'razon_social_comprador',
+        'numero_comprobante', 'emisor', 'razon_social_comprador',
         'email_comprador', 'importe_total', 'estado',
         'email_sent', 'email_sent_at', 'creado_en',
     )

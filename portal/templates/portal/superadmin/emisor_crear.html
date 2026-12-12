@@ -1,0 +1,132 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Crear Emisor | Panel Superadmin{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-2xl">
+  <div class="mb-6">
+    <a href="{% url 'portal:superadmin_dashboard' %}" class="text-xs font-semibold text-slate-500 hover:text-slate-800">
+      &larr; Volver al listado de emisores
+    </a>
+    <h1 class="mt-2 text-2xl font-bold text-slate-900">Registrar Nuevo Emisor / RUC</h1>
+    <p class="mt-1 text-sm text-slate-500">
+      El RUC quedará fijo y bloqueado para el usuario. Luego el usuario completará su razón social, dirección y certificado .p12 en su portal.
+    </p>
+  </div>
+
+  <form method="post"
+        x-data="{ propio: {% if form.vincular_a_mi_usuario.value %}true{% else %}false{% endif %} }"
+        class="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
+    {% csrf_token %}
+
+    {% if form.non_field_errors %}
+      <div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs font-medium text-rose-800">
+        {{ form.non_field_errors }}
+      </div>
+    {% endif %}
+
+    {% if form.vincular_a_mi_usuario %}
+      <div class="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4">
+        <label class="flex cursor-pointer items-start gap-3">
+          <input type="checkbox" name="vincular_a_mi_usuario" x-model="propio"
+                 {% if form.vincular_a_mi_usuario.value %}checked{% endif %}
+                 class="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600">
+          <div>
+            <span class="text-xs font-bold text-indigo-950">{{ form.vincular_a_mi_usuario.label }}</span>
+            <p class="mt-0.5 text-xs text-indigo-800">
+              Ideal para registrar tu propio RUC sin crear una segunda contraseña. Aparecerá el botón superior para alternar entre Superadmin y tu Facturador.
+            </p>
+          </div>
+        </label>
+      </div>
+    {% endif %}
+
+    <!-- Datos fiscales base asignados por Superadmin -->
+    <div class="space-y-4">
+      <h2 class="border-b border-slate-100 pb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+        1. Identificación Fiscal (Bloqueada para el cliente)
+      </h2>
+
+      <div>
+        <label for="{{ form.ruc.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+          {{ form.ruc.label }} *
+        </label>
+        {{ form.ruc }}
+        {% if form.ruc.errors %}
+          <p class="mt-1 text-xs font-medium text-rose-600">{{ form.ruc.errors|striptags }}</p>
+        {% endif %}
+      </div>
+
+      <div>
+        <label for="{{ form.razon_social.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+          {{ form.razon_social.label }}
+        </label>
+        {{ form.razon_social }}
+        <p class="mt-1 text-[11px] text-slate-400">Opcional al crear; el cliente podrá editar su Razón Social en su Onboarding.</p>
+        {% if form.razon_social.errors %}
+          <p class="mt-1 text-xs font-medium text-rose-600">{{ form.razon_social.errors|striptags }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Credenciales de acceso (ocultas si se vincula al propio superadmin) -->
+    <div x-show="!propio" x-cloak class="space-y-4">
+      <h2 class="border-b border-slate-100 pb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+        2. Credenciales Iniciales del Usuario
+      </h2>
+
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label for="{{ form.email.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+            {{ form.email.label }} *
+          </label>
+          {{ form.email }}
+          {% if form.email.errors %}
+            <p class="mt-1 text-xs font-medium text-rose-600">{{ form.email.errors|striptags }}</p>
+          {% endif %}
+        </div>
+
+        <div>
+          <label for="{{ form.username.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+            {{ form.username.label }}
+          </label>
+          {{ form.username }}
+          {% if form.username.errors %}
+            <p class="mt-1 text-xs font-medium text-rose-600">{{ form.username.errors|striptags }}</p>
+          {% endif %}
+        </div>
+      </div>
+
+      <div>
+        <label for="{{ form.password_inicial.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+          {{ form.password_inicial.label }} *
+        </label>
+        {{ form.password_inicial }}
+        {% if form.password_inicial.errors %}
+          <p class="mt-1 text-xs font-medium text-rose-600">{{ form.password_inicial.errors|striptags }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Estado -->
+    <div class="border-t border-slate-100 pt-4">
+      <label class="flex cursor-pointer items-center gap-2.5">
+        <input type="checkbox" name="activo" {% if form.activo.value %}checked{% endif %}
+               class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600">
+        <span class="text-xs font-semibold text-slate-700">{{ form.activo.label }}</span>
+      </label>
+    </div>
+
+    <div class="flex items-center justify-end gap-3 pt-2">
+      <a href="{% url 'portal:superadmin_dashboard' %}"
+         class="rounded-lg border border-slate-300 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+        Cancelar
+      </a>
+      <button type="submit"
+              class="rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-800">
+        Crear Emisor
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}

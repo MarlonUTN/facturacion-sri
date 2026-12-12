@@ -1,5 +1,3 @@
-
-
 from datetime import date
 from decimal import Decimal
 from django.db import transaction, IntegrityError
@@ -12,15 +10,22 @@ from comprobantes.services.firmador_xades import firmar_xades_bes
 from comprobantes.services.sri_client import procesar_comprobante_completo
 from core.crypto import descifrar_bytes, descifrar_texto
 
-# Catalogo de formas de pago del SRI. El "credito" (fiado) usa el mismo
-# codigo que efectivo porque no interviene el sistema financiero -- lo
-# que lo distingue es el plazo, no el codigo.
+# Catalogo de formas de pago del SRI (acepta tanto slugs legibles del POS
+# como codigos oficiales de 2 digitos del SRI usados por el Portal Web).
 FORMAS_PAGO_SRI = {
     'efectivo': '01',
     'tarjeta_debito': '16',
     'tarjeta_credito': '19',
     'transferencia': '20',
     'credito': '01',
+    '01': '01',  # Sin utilizacion del sistema financiero
+    '15': '15',  # Compensacion de deudas
+    '16': '16',  # Tarjeta de debito
+    '17': '17',  # Dinero electronico
+    '18': '18',  # Tarjeta prepago
+    '19': '19',  # Tarjeta de credito
+    '20': '20',  # Otros con utilizacion del sistema financiero
+    '21': '21',  # Endoso de titulos
 }
 
 
@@ -32,17 +37,46 @@ class EmisionError(Exception):
         super().__init__(mensaje)
 
 
-def emitir_comprobante(emisor, payload: dict) -> dict:
+def _validar_emisor_habilitado(emisor):
+    if not emisor.activo:
+        raise EmisionError(
+            'La cuenta de este emisor se encuentra suspendida.',
+            codigo='emisor_suspendido',
+        )
+
+    if not emisor.certificado_p12:
+        raise EmisionError(
+            'Este emisor todavia no tiene un certificado .p12 cargado.',
+            codigo='sin_certificado',
+        )
+
+    if getattr(emisor, 'estado_certificado', None) == emisor.CERT_VENCIDO:
+        raise EmisionError(
+            'El certificado de firma electrónica (.p12) ha expirado. Sube uno vigente.',
+            codigo='certificado_vencido',
+        )
+
+    if not (emisor.razon_social or '').strip() or not (emisor.direccion_matriz or '').strip():
+        raise EmisionError(
+            'La configuración fiscal del emisor está incompleta (Razón Social o Dirección Matriz).',
+            codigo='configuracion_incompleta',
+        )
+
+
+def emitir_comprobante(emisor, payload: dict, punto_emision=None) -> dict:
     """
-    Punto de entrada unico para emitir una factura. Devuelve un dict
-    con el resultado, listo para serializar como respuesta HTTP.
+    Punto de entrada unico para emitir una factura (desde API POS o Portal Web).
+    Devuelve un dict con el resultado, 100% compatible con el contrato del POS.
     """
+    if not emisor.activo:
+        raise EmisionError(
+            'La cuenta de este emisor se encuentra suspendida.',
+            codigo='emisor_suspendido',
+        )
+
     referencia_externa = payload.get('referencia_externa', '')
 
-    # --- Idempotencia real: solo se "cortocircuita" si YA esta AUTORIZADO.
-    # Cualquier otro estado (CREADO, FIRMADO, ENVIADO, ERROR, NO_AUTORIZADO)
-    # significa que el intento anterior no se completo -- se reintenta en
-    # vez de devolver para siempre el mismo fallo congelado.
+    # --- Idempotencia real: solo se "cortocircuita" si YA esta AUTORIZADO ---
     if referencia_externa:
         existente = Comprobante.objects.filter(
             emisor=emisor, referencia_externa=referencia_externa
@@ -52,11 +86,20 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
                 return _serializar_resultado(existente)
             return _reintentar_existente(existente)
 
-    if not emisor.certificado_p12:
-        raise EmisionError(
-            'Este emisor todavia no tiene un certificado .p12 cargado.',
-            codigo='sin_certificado',
-        )
+    _validar_emisor_habilitado(emisor)
+
+    if punto_emision is not None:
+        if (
+            punto_emision.establecimiento.emisor_id != emisor.id
+            or not punto_emision.activo
+            or not punto_emision.establecimiento.activo
+        ):
+            raise EmisionError(
+                'El punto de emisión seleccionado no pertenece al emisor o está inactivo.',
+                codigo='punto_emision_invalido',
+            )
+    else:
+        punto_emision = emisor.obtener_o_crear_punto_emision_principal()
 
     items = payload.get('items') or []
     if not items:
@@ -66,18 +109,21 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
     if not pagos_payload:
         raise EmisionError('Debe indicar al menos una forma de pago.', codigo='sin_pagos')
 
-    # --- 1. Calcular cada linea (desarma el precio con IVA incluido) ---
+    # --- 1. Calcular cada linea ---
     lineas_calculadas = []
     for item in items:
         try:
             calculo = calcular_linea(
                 precio_unitario_sin_impuesto=item['precio_unitario_sin_impuesto'],
                 cantidad=item['cantidad'],
-                tiene_iva=item['tiene_iva'],
+                tiene_iva=item.get('tiene_iva'),
                 descuento=item.get('descuento', 0),
+                codigo_porcentaje_iva=item.get('codigo_porcentaje_iva'),
             )
         except KeyError as exc:
             raise EmisionError(f'Falta el campo {exc} en un item.', codigo='item_invalido')
+        except ValueError as exc:
+            raise EmisionError(str(exc), codigo='item_invalido')
         calculo['_original'] = item
         lineas_calculadas.append(calculo)
 
@@ -86,23 +132,20 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
     # --- 2. Formas de pago: traducir a codigos del SRI ---
     formas_pago_sri = []
     for pago in pagos_payload:
-        codigo = FORMAS_PAGO_SRI.get(pago.get('forma_pago'))
+        clave_fp = str(pago.get('forma_pago', '')).strip()
+        codigo = FORMAS_PAGO_SRI.get(clave_fp)
         if not codigo:
             raise EmisionError(
-                f"Forma de pago '{pago.get('forma_pago')}' no reconocida. "
-                f"Usa una de: {', '.join(FORMAS_PAGO_SRI)}.",
+                f"Forma de pago '{pago.get('forma_pago')}' no reconocida.",
                 codigo='forma_pago_invalida',
             )
-        fp = {'codigo': codigo, 'total': pago['total']}
+        fp = {'codigo': codigo, 'total': Decimal(str(pago['total']))}
         if pago.get('plazo'):
             fp['plazo'] = pago['plazo']
             fp['unidad_tiempo'] = pago.get('unidad_tiempo', 'dias')
         formas_pago_sri.append(fp)
 
-    # Tolerancia: tu POS suma el IVA sin redondear por linea y redondea al
-    # final, mientras el calculo fiscal redondea por linea (como el SRI).
-    # Pueden diferir por 1-2 centavos. Se tolera y se ajusta el ultimo
-    # pago para que el XML quede consistente: sum(pagos) == importeTotal.
+    # Tolerancia de redondeo de 1-2 centavos entre POS y redondeo por linea SRI
     suma_pagos = sum((p['total'] for p in formas_pago_sri), Decimal('0'))
     diferencia = totales['importe_total'] - suma_pagos
     if abs(diferencia) > Decimal('0.02'):
@@ -113,7 +156,6 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
     if diferencia != 0:
         formas_pago_sri[-1]['total'] = formas_pago_sri[-1]['total'] + diferencia
 
-    # Lo que se guarda como respaldo debe reflejar los pagos ya ajustados
     payload_guardar = dict(payload)
     payload_guardar['pagos'] = [
         {**dict(orig), 'total': fp['total']}
@@ -129,22 +171,36 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
     email_comprador = (cliente.get('email') or '').strip()
     telefono_comprador = (cliente.get('telefono') or '').strip()
 
-    # --- 4. Secuencial + clave de acceso (dentro de una transaccion para
-    #         que el incremento del secuencial sea atomico) ---
+    cod_estab = punto_emision.establecimiento.codigo
+    cod_pto = punto_emision.codigo
+    dir_estab = (
+        punto_emision.establecimiento.direccion
+        or emisor.direccion_establecimiento
+        or emisor.direccion_matriz
+    )
+
+    # --- 4. Secuencial + clave de acceso (transaccion atomica con lock en PuntoEmision) ---
     with transaction.atomic():
-        secuencial = emisor.siguiente_secuencial_factura()
+        secuencial = punto_emision.tomar_siguiente_secuencial()
+        if punto_emision.es_principal:
+            emisor.secuencial_factura = secuencial
+
         clave_acceso = generar_clave_acceso(
             fecha_emision=date.today(),
             ruc=emisor.ruc,
             ambiente=emisor.ambiente,
-            codigo_establecimiento=emisor.codigo_establecimiento,
-            codigo_punto_emision=emisor.codigo_punto_emision,
+            codigo_establecimiento=cod_estab,
+            codigo_punto_emision=cod_pto,
             secuencial=secuencial,
         )
 
         try:
             comprobante = Comprobante.objects.create(
                 emisor=emisor,
+                punto_emision=punto_emision,
+                codigo_establecimiento=cod_estab,
+                codigo_punto_emision=cod_pto,
+                direccion_establecimiento=dir_estab,
                 secuencial=str(secuencial).zfill(9),
                 clave_acceso=clave_acceso,
                 referencia_externa=referencia_externa,
@@ -160,7 +216,6 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
                 payload_original=payload_guardar,
             )
         except IntegrityError:
-            # carrera: otra peticion con la misma referencia_externa gano
             existente = Comprobante.objects.get(emisor=emisor, referencia_externa=referencia_externa)
             return _serializar_resultado(existente)
 
@@ -169,9 +224,9 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
             item = calculo['_original']
             detalle = DetalleComprobante.objects.create(
                 comprobante=comprobante,
-                codigo_principal=item['codigo'],
-                descripcion=item['descripcion'],
-                cantidad=item['cantidad'],
+                codigo_principal=str(item['codigo']),
+                descripcion=str(item['descripcion']),
+                cantidad=calculo['cantidad'],
                 precio_unitario_sin_impuesto=calculo['precio_unitario_sin_impuesto'],
                 descuento=calculo['descuento'],
                 precio_total_sin_impuesto=calculo['precio_total_sin_impuesto'],
@@ -181,8 +236,7 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
             )
             detalles_creados.append(detalle)
 
-    # --- 5. Armar XML, firmar, enviar al SRI (fuera de la transaccion:
-    #         son operaciones lentas de red, no deben bloquear la DB) ---
+    # --- 5. Armar XML, firmar, enviar al SRI (fuera de la transaccion DB) ---
     xml_sin_firmar = construir_xml_factura(
         emisor=emisor,
         comprobante=comprobante,
@@ -217,42 +271,49 @@ def emitir_comprobante(emisor, payload: dict) -> dict:
     return _serializar_resultado(comprobante)
 
 
+def reintentar_comprobante(comprobante: Comprobante) -> dict:
+    """Punto de entrada publico para reintentar autorizacion desde API o Portal Web."""
+    if not comprobante.emisor.activo:
+        raise EmisionError(
+            'La cuenta de este emisor se encuentra suspendida.',
+            codigo='emisor_suspendido',
+        )
+    if comprobante.estado == Comprobante.ESTADO_AUTORIZADO:
+        return _serializar_resultado(comprobante)
+    return _reintentar_existente(comprobante)
+
+
 def _reintentar_existente(comprobante: Comprobante) -> dict:
     """
-    Retoma un comprobante que quedo sin autorizar. NUNCA genera un nuevo
-    secuencial ni una nueva clave de acceso -- esos ya se "gastaron" en
-    el intento anterior y deben conservarse para no dejar huecos ni
-    duplicados ante el SRI.
-
-    Casos cubiertos:
-      - Nunca se firmo (p.ej. fallo FERNET_MASTER_KEY al momento de
-        firmar): se firma ahora con el XML ya generado.
-      - Se firmo pero el envio al SRI fallo o quedo EN_PROCESO: se
-        reenvia el MISMO xml_firmado tal cual (no se reconstruye).
+    Retoma un comprobante que quedo sin autorizar conservando su secuencial
+    y clave de acceso originales.
     """
     emisor = comprobante.emisor
 
     if not comprobante.xml_firmado:
-        if not emisor.certificado_p12:
-            raise EmisionError(
-                'Este emisor todavia no tiene un certificado .p12 cargado.',
-                codigo='sin_certificado',
-            )
+        _validar_emisor_habilitado(emisor)
 
         xml_sin_firmar = comprobante.xml_generado
         if not xml_sin_firmar:
-            # Caso extremo: ni siquiera el XML sin firmar quedo guardado.
-            # Se reconstruye desde los Detalle ya persistidos, SIN volver
-            # a calcular nada (los montos ya estan fijados en BD).
             detalles = list(comprobante.detalles.all())
             resumen_por_tarifa = _resumen_desde_detalles(detalles)
-            formas_pago_sri = [
-                {'codigo': FORMAS_PAGO_SRI.get(p.get('forma_pago'), '01'), 'total': p['total']}
-                for p in comprobante.payload_original.get('pagos', [])
-            ]
+            formas_pago_sri = []
+            for p in comprobante.payload_original.get('pagos', []):
+                fp = {
+                    'codigo': FORMAS_PAGO_SRI.get(str(p.get('forma_pago', '')), '01'),
+                    'total': p['total'],
+                }
+                if p.get('plazo'):
+                    fp['plazo'] = p['plazo']
+                    fp['unidad_tiempo'] = p.get('unidad_tiempo', 'dias')
+                formas_pago_sri.append(fp)
+
             xml_sin_firmar = construir_xml_factura(
-                emisor=emisor, comprobante=comprobante, detalles=detalles,
-                resumen_por_tarifa=resumen_por_tarifa, formas_pago=formas_pago_sri,
+                emisor=emisor,
+                comprobante=comprobante,
+                detalles=detalles,
+                resumen_por_tarifa=resumen_por_tarifa,
+                formas_pago=formas_pago_sri,
             )
             comprobante.xml_generado = xml_sin_firmar
 
@@ -306,6 +367,7 @@ def _aplicar_resultado_sri(comprobante: Comprobante, resultado_sri: dict):
         comprobante.estado = Comprobante.ESTADO_AUTORIZADO
         comprobante.numero_autorizacion = resultado_sri.get('numero_autorizacion', '')
         comprobante.xml_firmado = resultado_sri.get('comprobante_autorizado') or comprobante.xml_firmado
+        comprobante.mensaje_error = ''
 
         fecha_texto = resultado_sri.get('fecha_autorizacion')
         if fecha_texto:

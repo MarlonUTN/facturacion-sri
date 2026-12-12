@@ -1,0 +1,151 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Portal del Facturador | {{ emisor.ruc }}{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Encabezado Emisor -->
+  <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div class="flex items-center gap-4">
+      {% if emisor.logo_bytes %}
+        <img src="{% url 'portal:mi_logo' %}" alt="Logo"
+             class="h-12 w-auto max-w-[120px] rounded-lg border border-slate-200 bg-white object-contain p-1">
+      {% endif %}
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight text-slate-900">
+          {{ emisor.nombre_comercial|default:emisor.razon_social|default:"Bienvenido a tu Facturador" }}
+        </h1>
+        <p class="mt-0.5 text-xs text-slate-500">
+          RUC: <span class="font-mono font-semibold text-slate-700">{{ emisor.ruc }}</span>
+          &bull; {{ emisor.get_regimen_display }}
+        </p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2.5">
+      <a href="{% url 'portal:configuracion' %}"
+         class="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50">
+        Configuración Fiscal
+      </a>
+      <a href="{% url 'portal:nueva_factura' %}"
+         class="rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700">
+        + Nueva Factura
+      </a>
+    </div>
+  </div>
+
+  <!-- Banner de Onboarding si falta completar datos o firma .p12 -->
+  {% if pendientes_onboarding %}
+    <div class="rounded-2xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
+      <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h2 class="text-sm font-bold text-amber-950">Completa tu configuración fiscal para empezar a facturar</h2>
+          <ul class="mt-2 list-inside list-disc space-y-1 text-xs text-amber-900">
+            {% for item in pendientes_onboarding %}
+              <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        <a href="{% url 'portal:configuracion' %}"
+           class="inline-flex shrink-0 items-center justify-center rounded-lg bg-amber-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-amber-700">
+          Ir a Configuración Fiscal &rarr;
+        </a>
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- Tarjetas de estado del Emisor -->
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <p class="text-xs font-semibold uppercase tracking-wide text-slate-400">Facturas Autorizadas</p>
+      <p class="mt-2 text-2xl font-bold text-slate-900">{{ resumen.autorizados }}</p>
+      <p class="mt-1 text-xs text-slate-500">{{ resumen.total }} comprobantes generados</p>
+    </div>
+
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <p class="text-xs font-semibold uppercase tracking-wide text-slate-400">Total Facturado (Autorizado)</p>
+      <p class="mt-2 text-2xl font-bold text-emerald-600">${{ resumen.monto_autorizado|floatformat:2 }}</p>
+      <p class="mt-1 text-xs text-slate-500">Acumulado histórico</p>
+    </div>
+
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <p class="text-xs font-semibold uppercase tracking-wide text-slate-400">Serie Principal Activa</p>
+      <p class="mt-2 font-mono text-xl font-bold text-indigo-600">{{ punto_principal.serie }}</p>
+      <p class="mt-1 font-mono text-xs text-slate-500">
+        Próx: {{ punto_principal.secuencial_siguiente|stringformat:"09d" }}
+      </p>
+    </div>
+
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <p class="text-xs font-semibold uppercase tracking-wide text-slate-400">Firma Electrónica (.p12)</p>
+      {% if emisor.estado_certificado == 'VIGENTE' %}
+        <p class="mt-2 text-lg font-bold text-emerald-600">Vigente</p>
+      {% elif emisor.estado_certificado == 'POR_VENCER' %}
+        <p class="mt-2 text-lg font-bold text-amber-600">Por vencer ({{ emisor.dias_restantes_certificado }}d)</p>
+      {% elif emisor.estado_certificado == 'VENCIDO' %}
+        <p class="mt-2 text-lg font-bold text-rose-600">Vencida</p>
+      {% else %}
+        <p class="mt-2 text-lg font-bold text-slate-400">Sin cargar</p>
+      {% endif %}
+      <p class="mt-1 text-xs text-slate-500">
+        {% if emisor.certificado_vencimiento %}
+          Vence el {{ emisor.certificado_vencimiento|date:"d/m/Y" }}
+        {% else %}
+          Sube tu archivo .p12 en Configuración
+        {% endif %}
+      </p>
+    </div>
+  </div>
+
+  <!-- Ultimos Comprobantes del Emisor -->
+  <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div class="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+      <h2 class="text-sm font-bold text-slate-900">Últimos Comprobantes Emitidos</h2>
+      <a href="{% url 'portal:comprobantes_lista' %}" class="text-xs font-semibold text-indigo-600 hover:underline">
+        Ver historial completo &rarr;
+      </a>
+    </div>
+    {% if ultimos_comprobantes %}
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-100 text-left text-xs">
+          <thead class="bg-slate-50 font-semibold uppercase text-slate-500">
+            <tr>
+              <th class="px-6 py-3">Número</th>
+              <th class="px-4 py-3">Cliente</th>
+              <th class="px-4 py-3">Fecha</th>
+              <th class="px-4 py-3 text-right">Total</th>
+              <th class="px-6 py-3">Estado SRI</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for c in ultimos_comprobantes %}
+              <tr class="hover:bg-slate-50/70">
+                <td class="px-6 py-3 font-mono font-semibold">
+                  <a href="{% url 'portal:comprobante_detalle' c.id %}" class="text-indigo-600 hover:underline">
+                    {{ c.numero_comprobante }}
+                  </a>
+                </td>
+                <td class="px-4 py-3 text-slate-700">{{ c.razon_social_comprador }}</td>
+                <td class="px-4 py-3 text-slate-500">{{ c.creado_en|date:"d/m/Y H:i" }}</td>
+                <td class="px-4 py-3 text-right font-semibold text-slate-900">${{ c.importe_total }}</td>
+                <td class="px-6 py-3">
+                  <span class="inline-flex rounded-full px-2.5 py-0.5 font-semibold
+                    {% if c.estado == 'AUTORIZADO' %}bg-emerald-50 text-emerald-700
+                    {% elif c.estado == 'ERROR' or c.estado == 'NO_AUTORIZADO' %}bg-rose-50 text-rose-700
+                    {% else %}bg-amber-50 text-amber-700{% endif %}">
+                    {{ c.estado }}
+                  </span>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="px-6 py-10 text-center text-xs text-slate-500">
+        Aún no registras comprobantes emitidos con este RUC.
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

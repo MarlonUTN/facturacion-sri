@@ -3,6 +3,10 @@ from .models import Emisor
 
 
 class EmisorRegistroSerializer(serializers.ModelSerializer):
+    razon_social = serializers.CharField(max_length=300, required=True, allow_blank=False)
+    direccion_matriz = serializers.CharField(max_length=300, required=True, allow_blank=False)
+    direccion_establecimiento = serializers.CharField(max_length=300, required=True, allow_blank=False)
+
     class Meta:
         model = Emisor
         fields = [
@@ -10,7 +14,7 @@ class EmisorRegistroSerializer(serializers.ModelSerializer):
             'direccion_matriz', 'direccion_establecimiento',
             'codigo_establecimiento', 'codigo_punto_emision',
             'obligado_contabilidad', 'contribuyente_especial',
-            'ambiente', 'api_key',
+            'regimen', 'ambiente', 'api_key',
         ]
         read_only_fields = ['id', 'api_key']
 
@@ -22,6 +26,7 @@ class EmisorRegistroSerializer(serializers.ModelSerializer):
 
 class EmisorPerfilSerializer(serializers.ModelSerializer):
     tiene_certificado = serializers.SerializerMethodField()
+    estado_certificado = serializers.ReadOnlyField()
 
     class Meta:
         model = Emisor
@@ -29,7 +34,8 @@ class EmisorPerfilSerializer(serializers.ModelSerializer):
             'id', 'ruc', 'razon_social', 'nombre_comercial',
             'direccion_matriz', 'direccion_establecimiento',
             'codigo_establecimiento', 'codigo_punto_emision',
-            'ambiente', 'secuencial_factura', 'activo', 'tiene_certificado',
+            'regimen', 'ambiente', 'secuencial_factura', 'activo',
+            'tiene_certificado', 'estado_certificado', 'certificado_vencimiento',
         ]
 
     def get_tiene_certificado(self, obj):

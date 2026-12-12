@@ -1,0 +1,185 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Historial de Comprobantes | {{ emisor.ruc }}{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Encabezado -->
+  <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight text-slate-900">Historial de Comprobantes</h1>
+      <p class="mt-1 text-sm text-slate-500">
+        {{ resumen_filtro.autorizados }} autorizados de {{ resumen_filtro.total }} filtrados
+        &bull; Total autorizado: <strong class="text-slate-900">${{ resumen_filtro.suma_autorizados|floatformat:2 }}</strong>
+      </p>
+    </div>
+    <a href="{% url 'portal:nueva_factura' %}"
+       class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700">
+      + Nueva Factura
+    </a>
+  </div>
+
+  <!-- Filtros por fecha, cliente y estado SRI -->
+  <form method="get" class="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-5">
+    <div class="sm:col-span-2">
+      <label class="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Cliente / Secuencial / Clave</label>
+      <input type="text" name="q" value="{{ filtros.q }}"
+             placeholder="Nombre, RUC/Cédula o secuencial..."
+             class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none">
+    </div>
+
+    <div>
+      <label class="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Desde</label>
+      <input type="date" name="fecha_desde" value="{{ filtros.fecha_desde }}"
+             class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none">
+    </div>
+
+    <div>
+      <label class="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Hasta</label>
+      <input type="date" name="fecha_hasta" value="{{ filtros.fecha_hasta }}"
+             class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none">
+    </div>
+
+    <div>
+      <label class="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Estado SRI</label>
+      <div class="flex gap-2">
+        <select name="estado"
+                class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-700 focus:border-indigo-600 focus:outline-none">
+          <option value="">Todos</option>
+          {% for val, label in estados_choices %}
+            <option value="{{ val }}" {% if filtros.estado == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800">
+          Filtrar
+        </button>
+      </div>
+    </div>
+
+    {% if filtros.q or filtros.estado or filtros.fecha_desde or filtros.fecha_hasta %}
+      <div class="sm:col-span-5 text-right">
+        <a href="{% url 'portal:comprobantes_lista' %}" class="text-xs font-semibold text-slate-500 hover:text-slate-800">
+          Limpiar filtros
+        </a>
+      </div>
+    {% endif %}
+  </form>
+
+  <!-- Tabla de Comprobantes -->
+  <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
+        <thead class="bg-slate-50 font-semibold uppercase tracking-wider text-slate-500">
+          <tr>
+            <th class="px-5 py-3.5">Factura No.</th>
+            <th class="px-4 py-3.5">Fecha</th>
+            <th class="px-4 py-3.5">Cliente</th>
+            <th class="px-4 py-3.5 text-right">Total</th>
+            <th class="px-4 py-3.5">Estado SRI</th>
+            <th class="px-4 py-3.5">Correo</th>
+            <th class="px-5 py-3.5 text-right">Acciones</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for c in comprobantes %}
+            <tr class="hover:bg-slate-50/70">
+              <td class="px-5 py-3.5">
+                <a href="{% url 'portal:comprobante_detalle' c.id %}"
+                   class="font-mono font-bold text-indigo-600 hover:underline">
+                  {{ c.numero_comprobante }}
+                </a>
+                {% if c.referencia_externa %}
+                  <div class="text-[10px] text-slate-400">POS: {{ c.referencia_externa }}</div>
+                {% endif %}
+              </td>
+              <td class="px-4 py-3.5 text-slate-600">{{ c.creado_en|date:"d/m/Y H:i" }}</td>
+              <td class="px-4 py-3.5">
+                <div class="font-semibold text-slate-800">{{ c.razon_social_comprador }}</div>
+                <div class="font-mono text-[11px] text-slate-500">{{ c.identificacion_comprador }}</div>
+              </td>
+              <td class="px-4 py-3.5 text-right font-mono font-bold text-slate-900">${{ c.importe_total }}</td>
+              <td class="px-4 py-3.5">
+                <span class="inline-flex rounded-full px-2.5 py-0.5 font-semibold
+                  {% if c.estado == 'AUTORIZADO' %}bg-emerald-50 text-emerald-700
+                  {% elif c.estado == 'ERROR' or c.estado == 'NO_AUTORIZADO' %}bg-rose-50 text-rose-700
+                  {% else %}bg-amber-50 text-amber-800{% endif %}">
+                  {{ c.estado }}
+                </span>
+              </td>
+              <td class="px-4 py-3.5">
+                {% if c.email_sent %}
+                  <span class="text-emerald-700 font-medium" title="{{ c.email_comprador }}">Enviado</span>
+                {% elif c.email_error %}
+                  <span class="text-rose-600 font-medium" title="{{ c.email_error }}">Error envío</span>
+                {% elif c.email_comprador %}
+                  <span class="text-slate-500">Pendiente</span>
+                {% else %}
+                  <span class="text-slate-400">—</span>
+                {% endif %}
+              </td>
+              <td class="px-5 py-3.5 text-right">
+                <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+                  <a href="{% url 'portal:comprobante_detalle' c.id %}"
+                     class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50">
+                    Detalle
+                  </a>
+                  {% if c.estado == 'AUTORIZADO' %}
+                    <a href="{% url 'portal:comprobante_ride' c.id %}?dl=1"
+                       class="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100">
+                      RIDE PDF
+                    </a>
+                  {% endif %}
+                  {% if c.xml_firmado or c.xml_generado %}
+                    <a href="{% url 'portal:comprobante_xml' c.id %}"
+                       class="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-100">
+                      XML
+                    </a>
+                  {% endif %}
+                  {% if c.estado == 'AUTORIZADO' and c.email_comprador %}
+                    <form method="post" action="{% url 'portal:comprobante_reenviar_correo' c.id %}" class="inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="email" value="{{ c.email_comprador }}">
+                      <input type="hidden" name="next" value="lista">
+                      <button type="submit"
+                              class="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 hover:bg-emerald-100"
+                              title="Reenviar a {{ c.email_comprador }}">
+                        Reenviar
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="7" class="px-6 py-12 text-center text-slate-500">
+                No se encontraron comprobantes con los filtros aplicados.
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if is_paginated %}
+      <div class="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-xs text-slate-600">
+        <span>Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+        <div class="flex gap-2">
+          {% if page_obj.has_previous %}
+            <a href="?page={{ page_obj.previous_page_number }}&q={{ filtros.q }}&estado={{ filtros.estado }}&fecha_desde={{ filtros.fecha_desde }}&fecha_hasta={{ filtros.fecha_hasta }}"
+               class="rounded-lg border border-slate-300 px-3 py-1 font-semibold hover:bg-slate-50">
+              Anterior
+            </a>
+          {% endif %}
+          {% if page_obj.has_next %}
+            <a href="?page={{ page_obj.next_page_number }}&q={{ filtros.q }}&estado={{ filtros.estado }}&fecha_desde={{ filtros.fecha_desde }}&fecha_hasta={{ filtros.fecha_hasta }}"
+               class="rounded-lg border border-slate-300 px-3 py-1 font-semibold hover:bg-slate-50">
+              Siguiente
+            </a>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

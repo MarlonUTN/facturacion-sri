@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 from pathlib import Path
+import sys
 from decouple import config, Csv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -43,6 +44,7 @@ INSTALLED_APPS = [
     'emisores',
     'comprobantes',
     'core',
+    'portal',
 ]
 
 MIDDLEWARE = [
@@ -84,7 +86,10 @@ DISTRIBUIDOR_RUC = config('DISTRIBUIDOR_RUC', default='')
 # En Railway/producción, define estas variables de entorno apuntando a tu
 # proyecto de Supabase (Settings > Database > Connection info en Supabase).
 # Si no están definidas, cae a SQLite local para desarrollo rápido.
-if config('DB_NAME', default=''):
+USE_SQLITE = config('USE_SQLITE', default=False, cast=bool)
+_RUNNING_TESTS = 'test' in sys.argv and not config('TEST_WITH_POSTGRES', default=False, cast=bool)
+
+if config('DB_NAME', default='') and not USE_SQLITE and not _RUNNING_TESTS:
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
@@ -140,13 +145,22 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/6.1/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'es-ec'
 
 TIME_ZONE = 'America/Guayaquil'
 
 USE_I18N = True
 
 USE_TZ = True
+
+LOGIN_URL = 'portal:login'
+LOGIN_REDIRECT_URL = 'portal:raiz'
+LOGOUT_REDIRECT_URL = 'portal:login'
+
+AUTHENTICATION_BACKENDS = [
+    'portal.auth_backends.UsernameOrEmailBackend',
+    'django.contrib.auth.backends.ModelBackend',
+]
 
 
 # Static files (CSS, JavaScript, Images)

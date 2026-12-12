@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass
 
 import zeep
+from zeep.cache import InMemoryCache
 from zeep.transports import Transport
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 import requests
@@ -38,17 +39,23 @@ class ResultadoAutorizacion:
     fecha_autorizacion: str = ''
     mensajes: list = None
     comprobante_autorizado: str = ''  # el XML devuelto por el SRI, ya con el sello de autorizacion
+_wsdl_cache = InMemoryCache()
+
+
 @retry(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=1, max=5),
     retry=retry_if_exception_type(RequestsConnectionError),
     reraise=True,
 )
-
 def _get_client(wsdl_url, timeout=10):
-  
     session = requests.Session()
-    transport = Transport(session=session, timeout=timeout, operation_timeout=30)
+    transport = Transport(
+        session=session,
+        cache=_wsdl_cache,
+        timeout=timeout,
+        operation_timeout=30,
+    )
     return zeep.Client(wsdl=wsdl_url, transport=transport)
 
 

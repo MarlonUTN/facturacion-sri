@@ -99,3 +99,61 @@ class GmailAPIEmailBackendTests(SimpleTestCase):
             client_id='', client_secret='', refresh_token='', fail_silently=True
         )
         self.assertEqual(backend_silencioso.send_messages([msg]), 0)
+
+
+import os
+from io import StringIO
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.test import TestCase
+
+
+class EnsureSuperuserCommandTests(TestCase):
+    def test_creacion_idempotencia_omision_y_reset_password(self):
+        User = get_user_model()
+
+        # 1. Si no hay variables configuradas, omite sin fallar
+        with patch.dict(
+            os.environ,
+            {
+                'DJANGO_SUPERUSER_USERNAME': '',
+                'DJANGO_SUPERUSER_EMAIL': '',
+                'DJANGO_SUPERUSER_PASSWORD': '',
+            },
+        ):
+            call_command('ensure_superuser', stdout=StringIO())
+            self.assertEqual(User.objects.count(), 0)
+
+        # 2. Primer arranque: crea el superusuario
+        env_crear = {
+            'DJANGO_SUPERUSER_USERNAME': 'marlon_sa',
+            'DJANGO_SUPERUSER_EMAIL': 'marlon@sri.ec',
+            'DJANGO_SUPERUSER_PASSWORD': 'ClaveInicialRender2026!',
+            'DJANGO_SUPERUSER_RESET_PASSWORD': 'False',
+        }
+        with patch.dict(os.environ, env_crear):
+            call_command('ensure_superuser', stdout=StringIO())
+
+        admin = User.objects.get(username='marlon_sa')
+        self.assertTrue(admin.is_superuser)
+        self.assertTrue(admin.is_staff)
+        self.assertTrue(admin.check_password('ClaveInicialRender2026!'))
+
+        # 3. Segundo arranque (idempotente): si el usuario cambio su clave en la web, NO la pisa
+        admin.set_password('ClaveCambiadaEnWeb999!')
+        admin.save()
+        with patch.dict(os.environ, env_crear):
+            call_command('ensure_superuser', stdout=StringIO())
+
+        admin.refresh_from_db()
+        self.assertTrue(admin.check_password('ClaveCambiadaEnWeb999!'))
+
+        # 4. Si activa DJANGO_SUPERUSER_RESET_PASSWORD=True, fuerza el reseteo desde Render
+        with patch.dict(
+            os.environ,
+            {**env_crear, 'DJANGO_SUPERUSER_RESET_PASSWORD': 'True'},
+        ):
+            call_command('ensure_superuser', stdout=StringIO())
+
+        admin.refresh_from_db()
+        self.assertTrue(admin.check_password('ClaveInicialRender2026!'))

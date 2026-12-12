@@ -1,31 +1,35 @@
 from rest_framework import generics, permissions, status
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from cryptography.hazmat.primitives.serialization import pkcs12
-from core.crypto import cifrar_bytes, cifrar_texto
+
 from .models import Emisor
 from .serializers import (
-    EmisorRegistroSerializer,
     EmisorPerfilSerializer,
+    EmisorRegistroSerializer,
     SubirCertificadoSerializer,
 )
+from .services import CertificadoInvalidoError
 
 
 class RegistroEmisorView(generics.CreateAPIView):
     """
     POST /api/emisores/registro/
-    Endpoint publico para que una instalacion nueva del POS registre
-    los datos de su negocio. Devuelve la api_key a guardar localmente.
+    Restringido exclusivamente a usuarios Superadmin (is_staff / is_superuser).
     """
     queryset = Emisor.objects.all()
     serializer_class = EmisorRegistroSerializer
-    permission_classes = [permissions.AllowAny]
-    authentication_classes = []
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [permissions.IsAdminUser]
+
+    def perform_create(self, serializer):
+        emisor = serializer.save()
+        emisor.obtener_o_crear_punto_emision_principal()
 
 
 class MiPerfilEmisorView(APIView):
-    """GET /api/emisores/mi-perfil/ -> datos del emisor autenticado."""
+    """GET /api/emisores/mi-perfil/ -> datos del emisor autenticado por API Key."""
 
     def get(self, request):
         serializer = EmisorPerfilSerializer(request.user)
@@ -37,10 +41,8 @@ class SubirCertificadoView(APIView):
     POST /api/emisores/certificado/   (multipart/form-data)
     Campos: archivo_p12, password
 
-    Valida que el .p12 realmente se pueda abrir con esa contrasena
-    ANTES de guardarlo (para no descubrir el error recien al firmar
-    la primera factura), lo cifra, y lo guarda en el Emisor
-    autenticado (identificado por su api_key).
+    Valida que el .p12 se abra con la contrasena, verifica su vigencia,
+    extrae fecha de expiracion y titular, y guarda todo cifrado con Fernet.
     """
     parser_classes = [MultiPartParser]
 
@@ -52,17 +54,20 @@ class SubirCertificadoView(APIView):
         password = serializer.validated_data['password']
         contenido = archivo.read()
 
+        emisor = request.user
         try:
-            pkcs12.load_key_and_certificates(contenido, password.encode())
-        except Exception:
+            meta = emisor.cargar_certificado_p12(contenido, password)
+        except CertificadoInvalidoError as exc:
             return Response(
-                {'detail': 'No se pudo abrir el certificado con la contrasena dada. Verifica el archivo y la contrasena.'},
+                {'detail': str(exc)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        emisor = request.user
-        emisor.certificado_p12 = cifrar_bytes(contenido)
-        emisor.certificado_password_cifrada = cifrar_texto(password)
-        emisor.save(update_fields=['certificado_p12', 'certificado_password_cifrada'])
-
-        return Response({'detail': 'Certificado cargado y validado correctamente.'})
+        return Response(
+            {
+                'detail': 'Certificado cargado y validado correctamente.',
+                'titular': meta['titular'],
+                'entidad_emisora': meta['entidad_emisora'],
+                'fecha_vencimiento': meta['fecha_vencimiento'].isoformat(),
+            }
+        )

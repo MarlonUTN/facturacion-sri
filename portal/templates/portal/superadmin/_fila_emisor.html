@@ -1,0 +1,115 @@
+<tr id="fila-emisor-{{ e.id }}" class="border-b border-slate-100 transition hover:bg-slate-50/70">
+  <!-- Emisor y RUC -->
+  <td class="px-5 py-4">
+    <div class="font-semibold text-slate-900">
+      {{ e.razon_social|default:"(Pendiente de Onboarding)" }}
+    </div>
+    <div class="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+      <span class="font-mono font-medium text-slate-700">{{ e.ruc }}</span>
+      {% if e.nombre_comercial %}
+        <span>&bull; {{ e.nombre_comercial }}</span>
+      {% endif %}
+    </div>
+  </td>
+
+  <!-- Usuario / Canal -->
+  <td class="px-4 py-4 text-xs">
+    {% if e.usuario %}
+      <div class="font-medium text-slate-800">{{ e.usuario.username }}</div>
+      {% if e.usuario.email and e.usuario.email != e.usuario.username %}
+        <div class="text-slate-500">{{ e.usuario.email }}</div>
+      {% endif %}
+      {% if e.usuario.is_superuser %}
+        <span class="mt-1 inline-block rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+          Superadmin
+        </span>
+      {% endif %}
+    {% else %}
+      <span class="inline-flex items-center rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600">
+        Solo API / POS
+      </span>
+    {% endif %}
+  </td>
+
+  <!-- Ambiente -->
+  <td class="px-4 py-4 text-xs">
+    {% if e.ambiente == '2' %}
+      <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+        Producción
+      </span>
+    {% else %}
+      <span class="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-700 ring-1 ring-inset ring-amber-600/20">
+        Pruebas
+      </span>
+    {% endif %}
+  </td>
+
+  <!-- Estado Firma .p12 -->
+  <td class="px-4 py-4 text-xs">
+    {% if e.estado_certificado == 'VIGENTE' %}
+      <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+        Vigente
+        {% if e.dias_restantes_certificado != None %}
+          ({{ e.dias_restantes_certificado }}d)
+        {% endif %}
+      </span>
+    {% elif e.estado_certificado == 'POR_VENCER' %}
+      <span class="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/30">
+        Por vencer ({{ e.dias_restantes_certificado }}d)
+      </span>
+    {% elif e.estado_certificado == 'VENCIDO' %}
+      <span class="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-0.5 font-semibold text-rose-700 ring-1 ring-inset ring-rose-600/20">
+        Vencida
+      </span>
+    {% else %}
+      <span class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
+        Sin subir
+      </span>
+    {% endif %}
+    {% if e.certificado_vencimiento %}
+      <div class="mt-1 text-[11px] text-slate-400">
+        Vence: {{ e.certificado_vencimiento|date:"d/m/Y" }}
+      </div>
+    {% endif %}
+  </td>
+
+  <!-- Comprobantes -->
+  <td class="px-4 py-4 text-right text-xs">
+    <div class="font-semibold text-slate-900">{{ e.comprobantes_autorizados }}</div>
+    <div class="text-[11px] text-slate-400">de {{ e.total_comprobantes }} emitidos</div>
+  </td>
+
+  <!-- Estado Cuenta -->
+  <td class="px-4 py-4 text-xs">
+    {% if e.activo %}
+      <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700">
+        <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+        Activo
+      </span>
+    {% else %}
+      <span class="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 font-semibold text-rose-700">
+        <span class="h-1.5 w-1.5 rounded-full bg-rose-500"></span>
+        Suspendido
+      </span>
+    {% endif %}
+  </td>
+
+  <!-- Acciones -->
+  <td class="px-5 py-4 text-right text-xs">
+    <div class="inline-flex items-center gap-2">
+      <a href="{% url 'portal:superadmin_editar_emisor' e.id %}"
+         class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50">
+        Gestionar
+      </a>
+      <button type="button"
+              hx-post="{% url 'portal:superadmin_toggle_emisor' e.id %}"
+              hx-target="#fila-emisor-{{ e.id }}"
+              hx-swap="outerHTML"
+              class="rounded-lg px-2.5 py-1.5 font-semibold transition
+              {% if e.activo %}border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100
+              {% else %}border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100{% endif %}">
+        {% if e.activo %}Suspender{% else %}Activar{% endif %}
+      </button>
+    </div>
+  </td>
+</tr>

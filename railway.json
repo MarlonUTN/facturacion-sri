@@ -4,7 +4,7 @@
     "builder": "NIXPACKS"
   },
   "deploy": {
-    "startCommand": "python manage.py migrate && gunicorn facturacion_sri.wsgi --log-file -",
+    "startCommand": "python manage.py migrate --noinput && python manage.py ensure_superuser && gunicorn facturacion_sri.wsgi --workers 2 --threads 4 --timeout 60 --log-file -",
     "restartPolicyType": "ON_FAILURE"
   }
 }

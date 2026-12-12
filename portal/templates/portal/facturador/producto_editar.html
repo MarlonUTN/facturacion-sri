@@ -1,0 +1,54 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Editar Producto | {{ emisor.ruc }}{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-2xl">
+  <a href="{% url 'portal:productos_lista' %}" class="text-xs font-semibold text-slate-500 hover:text-slate-800">
+    &larr; Volver al catálogo de productos
+  </a>
+  <h1 class="mt-2 text-2xl font-bold text-slate-900">Editar Producto / Servicio</h1>
+
+  <form method="post" class="mt-6 grid grid-cols-1 gap-4 rounded-2xl border border-slate-200 bg-white p-6 sm:grid-cols-2 sm:p-8 shadow-sm">
+    {% csrf_token %}
+    <div>
+      <label class="mb-1 block text-xs font-semibold text-slate-700">Código Principal *</label>
+      {{ form.codigo }}
+      {% if form.codigo.errors %}
+        <p class="mt-1 text-xs font-medium text-rose-600">{{ form.codigo.errors|striptags }}</p>
+      {% endif %}
+    </div>
+
+    <div>
+      <label class="mb-1 block text-xs font-semibold text-slate-700">Tarifa IVA *</label>
+      {{ form.codigo_porcentaje_iva }}
+    </div>
+
+    <div class="sm:col-span-2">
+      <label class="mb-1 block text-xs font-semibold text-slate-700">Descripción *</label>
+      {{ form.descripcion }}
+      {% if form.descripcion.errors %}
+        <p class="mt-1 text-xs font-medium text-rose-600">{{ form.descripcion.errors|striptags }}</p>
+      {% endif %}
+    </div>
+
+    <div>
+      <label class="mb-1 block text-xs font-semibold text-slate-700">Precio Unitario sin IVA ($) *</label>
+      {{ form.precio_unitario }}
+      {% if form.precio_unitario.errors %}
+        <p class="mt-1 text-xs font-medium text-rose-600">{{ form.precio_unitario.errors|striptags }}</p>
+      {% endif %}
+    </div>
+
+    <div class="flex items-center justify-between border-t border-slate-100 pt-4 sm:col-span-2">
+      <label class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+        {{ form.activo }} Ítem activo
+      </label>
+      <div class="flex gap-2">
+        <a href="{% url 'portal:productos_lista' %}" class="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700">Cancelar</a>
+        <button type="submit" class="rounded-lg bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">Guardar Cambios</button>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock %}

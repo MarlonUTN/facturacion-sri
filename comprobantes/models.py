@@ -5,8 +5,8 @@ from emisores.models import Emisor
 
 class Comprobante(models.Model):
     """
-    Un comprobante electronico (por ahora solo factura, codDoc='01').
-    Cada venta del POS genera uno de estos.
+    Un comprobante electronico (por ahora factura, codDoc='01').
+    Puede originarse desde el POS via API o desde el Portal Web del Facturador.
     """
 
     ESTADO_CREADO = 'CREADO'
@@ -27,6 +27,18 @@ class Comprobante(models.Model):
     ]
 
     emisor = models.ForeignKey(Emisor, on_delete=models.PROTECT, related_name='comprobantes')
+    punto_emision = models.ForeignKey(
+        'emisores.PuntoEmision',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='comprobantes',
+    )
+
+    # Snapshot de la serie y sucursal al momento de emitir (inmutable ante cambios futuros)
+    codigo_establecimiento = models.CharField(max_length=3, blank=True, default='', db_default='')
+    codigo_punto_emision = models.CharField(max_length=3, blank=True, default='', db_default='')
+    direccion_establecimiento = models.CharField(max_length=300, blank=True, default='', db_default='')
 
     secuencial = models.CharField(max_length=9)
     clave_acceso = models.CharField(max_length=49, unique=True)
@@ -70,8 +82,33 @@ class Comprobante(models.Model):
             )
         ]
 
+    def save(self, *args, **kwargs):
+        if self.punto_emision_id:
+            if not self.codigo_establecimiento:
+                self.codigo_establecimiento = self.punto_emision.establecimiento.codigo
+            if not self.codigo_punto_emision:
+                self.codigo_punto_emision = self.punto_emision.codigo
+            if not self.direccion_establecimiento:
+                self.direccion_establecimiento = self.punto_emision.establecimiento.direccion
+        elif self.emisor_id:
+            if not self.codigo_establecimiento:
+                self.codigo_establecimiento = self.emisor.codigo_establecimiento
+            if not self.codigo_punto_emision:
+                self.codigo_punto_emision = self.emisor.codigo_punto_emision
+            if not self.direccion_establecimiento:
+                self.direccion_establecimiento = (
+                    self.emisor.direccion_establecimiento or self.emisor.direccion_matriz
+                )
+        super().save(*args, **kwargs)
+
+    @property
+    def numero_comprobante(self) -> str:
+        cod_estab = self.codigo_establecimiento or self.emisor.codigo_establecimiento
+        cod_pto = self.codigo_punto_emision or self.emisor.codigo_punto_emision
+        return f'{cod_estab}-{cod_pto}-{str(self.secuencial).zfill(9)}'
+
     def __str__(self):
-        return f'Factura {self.secuencial} - {self.emisor.ruc} ({self.estado})'
+        return f'Factura {self.numero_comprobante} - {self.emisor.ruc} ({self.estado})'
 
 
 class DetalleComprobante(models.Model):
@@ -82,7 +119,7 @@ class DetalleComprobante(models.Model):
     precio_unitario_sin_impuesto = models.DecimalField(max_digits=12, decimal_places=6)
     descuento = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     precio_total_sin_impuesto = models.DecimalField(max_digits=12, decimal_places=2)
-    codigo_porcentaje_iva = models.CharField(max_length=1)
+    codigo_porcentaje_iva = models.CharField(max_length=4)
     tarifa_iva = models.DecimalField(max_digits=5, decimal_places=2)
     valor_iva = models.DecimalField(max_digits=12, decimal_places=2)
 

@@ -1,0 +1,177 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Catálogo de Productos y Servicios | {{ emisor.ruc }}{% endblock %}
+
+{% block content %}
+<div class="space-y-6" x-data="{ abrirForm: {% if mostrar_form or form.errors %}true{% else %}false{% endif %} }">
+  <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight text-slate-900">Productos y Servicios</h1>
+      <p class="mt-1 text-sm text-slate-500">
+        Catálogo de ítems con precios unitarios sin IVA y tarifa tributaria SRI.
+      </p>
+    </div>
+    <button type="button" @click="abrirForm = !abrirForm"
+            class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700">
+      <span x-text="abrirForm ? 'Cerrar formulario' : '+ Nuevo Producto / Servicio'"></span>
+    </button>
+  </div>
+
+  <!-- Formulario Nuevo Producto con calculadora opcional de PVP con IVA -->
+  <div x-show="abrirForm" x-cloak
+       x-data="{
+         codIva: '{{ form.codigo_porcentaje_iva.value|default:form.fields.codigo_porcentaje_iva.initial }}',
+         pvpAux: '',
+         get tasa() { return ({'4': 15, '5': 5, '8': 8})[this.codIva] || 0; },
+         despejarBase() {
+           const val = parseFloat(this.pvpAux);
+           if (!isNaN(val) && val > 0) {
+             const base = val / (1 + this.tasa / 100);
+             document.getElementById('{{ form.precio_unitario.id_for_label }}').value = base.toFixed(4);
+           }
+         }
+       }"
+       class="rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm">
+    <h2 class="text-sm font-bold text-slate-900">Registrar Nuevo Producto o Servicio</h2>
+    <form method="post" action="{% url 'portal:productos_lista' %}" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-4">
+      {% csrf_token %}
+      <div>
+        <label class="mb-1 block text-xs font-semibold text-slate-700">Código Principal *</label>
+        {{ form.codigo }}
+        {% if form.codigo.errors %}
+          <p class="mt-1 text-xs font-medium text-rose-600">{{ form.codigo.errors|striptags }}</p>
+        {% endif %}
+      </div>
+
+      <div class="sm:col-span-3">
+        <label class="mb-1 block text-xs font-semibold text-slate-700">Descripción *</label>
+        {{ form.descripcion }}
+        {% if form.descripcion.errors %}
+          <p class="mt-1 text-xs font-medium text-rose-600">{{ form.descripcion.errors|striptags }}</p>
+        {% endif %}
+      </div>
+
+      <div>
+        <label class="mb-1 block text-xs font-semibold text-slate-700">Tarifa IVA *</label>
+        <select name="codigo_porcentaje_iva" id="{{ form.codigo_porcentaje_iva.id_for_label }}"
+                x-model="codIva" @change="despejarBase()"
+                class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm focus:border-indigo-600 focus:outline-none">
+          {% for val, label in form.fields.codigo_porcentaje_iva.choices %}
+            <option value="{{ val }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label class="mb-1 block text-xs font-semibold text-slate-700">Precio Unitario sin IVA ($) *</label>
+        {{ form.precio_unitario }}
+        {% if form.precio_unitario.errors %}
+          <p class="mt-1 text-xs font-medium text-rose-600">{{ form.precio_unitario.errors|striptags }}</p>
+        {% endif %}
+      </div>
+
+      <div class="sm:col-span-2">
+        <label class="mb-1 block text-xs font-medium text-slate-500">
+          Calculadora auxiliar: escribir PVP final con IVA incluido (opcional)
+        </label>
+        <input type="number" step="0.01" min="0" x-model="pvpAux" @input="despejarBase()"
+               placeholder="Ej. 28.75 -> calcula automáticamente la base sin IVA"
+               class="w-full rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-700 focus:border-indigo-500 focus:outline-none">
+      </div>
+
+      <div class="flex items-center justify-between border-t border-slate-100 pt-3 sm:col-span-4">
+        <label class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+          <input type="checkbox" name="activo" checked class="h-4 w-4 rounded border-slate-300 text-indigo-600">
+          Ítem activo
+        </label>
+        <div class="flex gap-2">
+          <button type="button" @click="abrirForm = false"
+                  class="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            Cancelar
+          </button>
+          <button type="submit"
+                  class="rounded-lg bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+            Guardar Producto
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- Buscador -->
+  <form method="get" class="flex gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <input type="text" name="q" value="{{ q }}"
+           placeholder="Buscar por código o descripción..."
+           class="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none">
+    <button type="submit" class="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800">
+      Buscar
+    </button>
+    {% if q %}
+      <a href="{% url 'portal:productos_lista' %}" class="self-center text-xs font-medium text-slate-500 hover:text-slate-800">Limpiar</a>
+    {% endif %}
+  </form>
+
+  <!-- Tabla de Productos -->
+  <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
+        <thead class="bg-slate-50 font-semibold uppercase tracking-wider text-slate-500">
+          <tr>
+            <th class="px-5 py-3.5">Código</th>
+            <th class="px-4 py-3.5">Descripción</th>
+            <th class="px-4 py-3.5 text-right">P. Unit. (sin IVA)</th>
+            <th class="px-4 py-3.5">Tarifa IVA</th>
+            <th class="px-4 py-3.5 text-right">PVP Final</th>
+            <th class="px-4 py-3.5">Estado</th>
+            <th class="px-5 py-3.5 text-right">Acciones</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for prod in productos %}
+            <tr id="prod-row-{{ prod.id }}" class="hover:bg-slate-50/70">
+              <td class="px-5 py-3.5 font-mono font-bold text-slate-900">{{ prod.codigo }}</td>
+              <td class="px-4 py-3.5 font-semibold text-slate-800">{{ prod.descripcion }}</td>
+              <td class="px-4 py-3.5 text-right font-mono text-slate-700">${{ prod.precio_unitario|floatformat:4 }}</td>
+              <td class="px-4 py-3.5">
+                <span class="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                  {{ prod.get_codigo_porcentaje_iva_display }}
+                </span>
+              </td>
+              <td class="px-4 py-3.5 text-right font-mono font-bold text-slate-900">${{ prod.precio_con_iva }}</td>
+              <td class="px-4 py-3.5">
+                {% if prod.activo %}
+                  <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700">Activo</span>
+                {% else %}
+                  <span class="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-500">Inactivo</span>
+                {% endif %}
+              </td>
+              <td class="px-5 py-3.5 text-right">
+                <div class="inline-flex items-center gap-2">
+                  <a href="{% url 'portal:producto_editar' prod.id %}"
+                     class="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50">
+                    Editar
+                  </a>
+                  <button type="button"
+                          hx-post="{% url 'portal:producto_eliminar' prod.id %}"
+                          hx-target="#prod-row-{{ prod.id }}"
+                          hx-swap="outerHTML"
+                          hx-confirm="¿Eliminar [{{ prod.codigo }}] {{ prod.descripcion }}?"
+                          class="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100">
+                    Eliminar
+                  </button>
+                </div>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="7" class="px-6 py-10 text-center text-slate-500">
+                No tienes productos ni servicios registrados todavía.
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

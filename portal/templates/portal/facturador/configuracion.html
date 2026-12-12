@@ -1,0 +1,499 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Configuración Fiscal y Firma | {{ emisor.ruc }}{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+  <!-- Encabezado y estado de preparacion -->
+  <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight text-slate-900">Configuración Fiscal y Firma Electrónica</h1>
+      <p class="mt-1 text-sm text-slate-500">
+        Configura tus datos tributarios ante el SRI, establecimientos, secuenciales y certificado digital <code class="font-mono text-xs">.p12</code>.
+      </p>
+    </div>
+
+    {% if not pendientes_onboarding %}
+      <span class="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3.5 py-1.5 text-xs font-bold text-emerald-800">
+        <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+        Cuenta lista para facturar
+      </span>
+    {% else %}
+      <span class="inline-flex items-center gap-2 rounded-full bg-amber-100 px-3.5 py-1.5 text-xs font-bold text-amber-900">
+        <span class="h-2 w-2 rounded-full bg-amber-500"></span>
+        Configuración pendiente ({{ pendientes_onboarding|length }})
+      </span>
+    {% endif %}
+  </div>
+
+  {% if pendientes_onboarding %}
+    <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+      <p class="font-bold">Requisitos pendientes para habilitar "Nueva Factura":</p>
+      <ul class="mt-1.5 list-inside list-disc space-y-0.5">
+        {% for item in pendientes_onboarding %}
+          <li>{{ item }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <div class="grid grid-cols-1 gap-8 lg:grid-cols-3">
+    <!-- Columna Izquierda (2/3): Datos Tributarios -->
+    <div class="lg:col-span-2">
+      <form method="post" action="{% url 'portal:configuracion' %}" enctype="multipart/form-data"
+            x-data="{ regimen: '{{ form_fiscal.regimen.value|default:emisor.regimen }}' }"
+            class="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
+        {% csrf_token %}
+        <div class="border-b border-slate-100 pb-3">
+          <h2 class="text-base font-bold text-slate-900">1. Datos Tributarios del Emisor</h2>
+          <p class="text-xs text-slate-500">Estos datos aparecerán en el XML enviado al SRI y en el PDF (RIDE) de tus clientes.</p>
+        </div>
+
+        <!-- RUC Solo Lectura -->
+        <div>
+          <label class="mb-1 block text-xs font-semibold text-slate-700">
+            Número de RUC (Fijo / Solo lectura)
+          </label>
+          <div class="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-100 px-3.5 py-2.5">
+            <span class="font-mono text-sm font-bold tracking-wider text-slate-800">{{ emisor.ruc }}</span>
+            <span class="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600">Bloqueado</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div class="sm:col-span-2">
+            <label for="{{ form_fiscal.razon_social.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              Razón Social / Nombres y Apellidos *
+            </label>
+            {{ form_fiscal.razon_social }}
+            {% if form_fiscal.razon_social.errors %}
+              <p class="mt-1 text-xs font-medium text-rose-600">{{ form_fiscal.razon_social.errors|striptags }}</p>
+            {% endif %}
+          </div>
+
+          <div class="sm:col-span-2">
+            <label for="{{ form_fiscal.nombre_comercial.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              Nombre Comercial
+            </label>
+            {{ form_fiscal.nombre_comercial }}
+            {% if form_fiscal.nombre_comercial.errors %}
+              <p class="mt-1 text-xs font-medium text-rose-600">{{ form_fiscal.nombre_comercial.errors|striptags }}</p>
+            {% endif %}
+          </div>
+
+          <div class="sm:col-span-2">
+            <label for="{{ form_fiscal.direccion_matriz.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              Dirección Matriz *
+            </label>
+            {{ form_fiscal.direccion_matriz }}
+            {% if form_fiscal.direccion_matriz.errors %}
+              <p class="mt-1 text-xs font-medium text-rose-600">{{ form_fiscal.direccion_matriz.errors|striptags }}</p>
+            {% endif %}
+          </div>
+
+          <div>
+            <label for="{{ form_fiscal.email_contacto.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              Correo de contacto (Reply-To en facturas)
+            </label>
+            {{ form_fiscal.email_contacto }}
+            {% if form_fiscal.email_contacto.errors %}
+              <p class="mt-1 text-xs font-medium text-rose-600">{{ form_fiscal.email_contacto.errors|striptags }}</p>
+            {% endif %}
+          </div>
+
+          <div>
+            <label for="{{ form_fiscal.telefono.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              Teléfono
+            </label>
+            {{ form_fiscal.telefono }}
+          </div>
+
+          <div>
+            <label for="{{ form_fiscal.regimen.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              Régimen Tributario
+            </label>
+            <select name="regimen" id="{{ form_fiscal.regimen.id_for_label }}" x-model="regimen"
+                    class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm focus:border-indigo-600 focus:outline-none">
+              {% for val, label in form_fiscal.fields.regimen.choices %}
+                <option value="{{ val }}" {% if form_fiscal.regimen.value == val %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div>
+            <label for="{{ form_fiscal.ambiente.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              Ambiente SRI
+            </label>
+            {{ form_fiscal.ambiente }}
+          </div>
+
+          <div>
+            <label for="{{ form_fiscal.contribuyente_especial.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              Nro. Contribuyente Especial (opcional)
+            </label>
+            {{ form_fiscal.contribuyente_especial }}
+          </div>
+
+          <div class="flex items-center pt-5">
+            <label class="flex cursor-pointer items-center gap-2.5">
+              {{ form_fiscal.obligado_contabilidad }}
+              <span class="text-xs font-semibold text-slate-700">Obligado a llevar contabilidad</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Nota informativa dinamica sobre RIMPE Negocio Popular -->
+        <div x-show="regimen === 'RIMPE_NEGOCIO_POPULAR'" x-cloak
+             class="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+          <strong>Nota SRI (RIMPE Negocio Popular):</strong> Tus comprobantes incluirán la leyenda
+          <code class="font-mono">CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE</code>. Recuerda que según normativa del SRI, las actividades propias de Negocio Popular usan Notas de Venta físicas o tarifa 0% en transacciones habilitadas.
+        </div>
+
+        <!-- Logo Corporativo -->
+        <div class="border-t border-slate-100 pt-5">
+          <label class="mb-2 block text-xs font-semibold text-slate-700">
+            Logo para el RIDE (PDF)
+          </label>
+          <div class="flex flex-col gap-4 sm:flex-row sm:items-center">
+            {% if emisor.logo_bytes %}
+              <div class="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                <img src="{% url 'portal:mi_logo' %}" alt="Logo actual" class="h-12 w-auto max-w-[130px] object-contain">
+                <label class="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-rose-600">
+                  {{ form_fiscal.eliminar_logo }}
+                  <span>Quitar</span>
+                </label>
+              </div>
+            {% endif %}
+            <div class="flex-1">
+              {{ form_fiscal.logo_archivo }}
+              <p class="mt-1 text-[11px] text-slate-400">
+                Se optimiza automáticamente y se guarda en base de datos para nunca perderse en despliegues.
+              </p>
+              {% if form_fiscal.logo_archivo.errors %}
+                <p class="mt-1 text-xs font-medium text-rose-600">{{ form_fiscal.logo_archivo.errors|striptags }}</p>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        <div class="flex justify-end border-t border-slate-100 pt-4">
+          <button type="submit"
+                  class="rounded-lg bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700">
+            Guardar Datos Fiscales
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Columna Derecha (1/3): Certificado .p12 -->
+    <div class="space-y-6">
+      <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h2 class="text-base font-bold text-slate-900">2. Firma Electrónica (.p12)</h2>
+        <p class="mt-1 text-xs text-slate-500">
+          El archivo y su clave se guardan cifrados con AES/Fernet.
+        </p>
+
+        <!-- Estado Actual del Certificado -->
+        <div class="mt-4 rounded-xl border p-4
+          {% if emisor.estado_certificado == 'VIGENTE' %}border-emerald-200 bg-emerald-50/70
+          {% elif emisor.estado_certificado == 'POR_VENCER' %}border-amber-200 bg-amber-50/70
+          {% elif emisor.estado_certificado == 'VENCIDO' %}border-rose-200 bg-rose-50/70
+          {% else %}border-slate-200 bg-slate-50{% endif %}">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wide text-slate-500">Estado Actual</span>
+            <span class="rounded-full px-2.5 py-0.5 text-xs font-bold
+              {% if emisor.estado_certificado == 'VIGENTE' %}bg-emerald-100 text-emerald-800
+              {% elif emisor.estado_certificado == 'POR_VENCER' %}bg-amber-100 text-amber-900
+              {% elif emisor.estado_certificado == 'VENCIDO' %}bg-rose-100 text-rose-800
+              {% else %}bg-slate-200 text-slate-700{% endif %}">
+              {% if emisor.estado_certificado == 'SIN_SUBIR' %}Sin subir{% else %}{{ emisor.estado_certificado }}{% endif %}
+            </span>
+          </div>
+
+          {% if emisor.certificado_p12 %}
+            <dl class="mt-3 space-y-1.5 text-xs">
+              {% if emisor.certificado_titular %}
+                <div>
+                  <dt class="text-[11px] font-medium text-slate-400">Titular</dt>
+                  <dd class="font-semibold text-slate-800">{{ emisor.certificado_titular }}</dd>
+                </div>
+              {% endif %}
+              {% if emisor.certificado_emisor_ca %}
+                <div>
+                  <dt class="text-[11px] font-medium text-slate-400">Entidad Certificadora</dt>
+                  <dd class="text-slate-700">{{ emisor.certificado_emisor_ca }}</dd>
+                </div>
+              {% endif %}
+              {% if emisor.certificado_vencimiento %}
+                <div>
+                  <dt class="text-[11px] font-medium text-slate-400">Vencimiento</dt>
+                  <dd class="font-semibold text-slate-800">
+                    {{ emisor.certificado_vencimiento|date:"d/m/Y H:i" }}
+                    {% if emisor.dias_restantes_certificado != None %}
+                      ({{ emisor.dias_restantes_certificado }} días)
+                    {% endif %}
+                  </dd>
+                </div>
+              {% endif %}
+            </dl>
+          {% else %}
+            <p class="mt-2 text-xs text-slate-600">
+              Aún no has subido tu archivo <code class="font-mono">.p12</code>. Es indispensable para firmar comprobantes electrónicos.
+            </p>
+          {% endif %}
+        </div>
+
+        <!-- Formulario para subir/actualizar .p12 -->
+        <form method="post" action="{% url 'portal:subir_certificado' %}" enctype="multipart/form-data" class="mt-5 space-y-4">
+          {% csrf_token %}
+          {% if form_certificado.non_field_errors %}
+            <div class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800">
+              {{ form_certificado.non_field_errors|striptags }}
+            </div>
+          {% endif %}
+
+          <div>
+            <label for="{{ form_certificado.archivo_p12.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              {% if emisor.certificado_p12 %}Reemplazar archivo .p12{% else %}Seleccionar archivo .p12{% endif %} *
+            </label>
+            {{ form_certificado.archivo_p12 }}
+            {% if form_certificado.archivo_p12.errors %}
+              <p class="mt-1 text-xs font-medium text-rose-600">{{ form_certificado.archivo_p12.errors|striptags }}</p>
+            {% endif %}
+          </div>
+
+          <div>
+            <label for="{{ form_certificado.password.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+              Contraseña del certificado *
+            </label>
+            {{ form_certificado.password }}
+            {% if form_certificado.password.errors %}
+              <p class="mt-1 text-xs font-medium text-rose-600">{{ form_certificado.password.errors|striptags }}</p>
+            {% endif %}
+          </div>
+
+          <button type="submit"
+                  class="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-800">
+            Validar y Guardar Firma .p12
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Seccion 3: Establecimientos y Puntos de Emision -->
+  <div class="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm"
+       x-data="{ modalEstab: {% if form_establecimiento.errors %}true{% else %}false{% endif %}, modalPunto: {% if form_punto.errors %}true{% else %}false{% endif %} }">
+    <div class="flex flex-col justify-between gap-4 border-b border-slate-100 pb-4 sm:flex-row sm:items-center">
+      <div>
+        <h2 class="text-base font-bold text-slate-900">3. Establecimientos, Puntos de Emisión y Secuenciales</h2>
+        <p class="text-xs text-slate-500">
+          Define tus códigos de serie (ej. <code class="font-mono">001-001</code>) y el secuencial inicial desde el cual emitir tus facturas.
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" @click="modalEstab = !modalEstab; modalPunto = false"
+                class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          + Nuevo Establecimiento
+        </button>
+        <button type="button" @click="modalPunto = !modalPunto; modalEstab = false"
+                class="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+          + Nuevo Punto de Emisión
+        </button>
+      </div>
+    </div>
+
+    <!-- Formulario colapsable Nuevo Establecimiento -->
+    <div x-show="modalEstab" x-cloak class="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-5">
+      <h3 class="text-xs font-bold uppercase tracking-wide text-slate-700">Agregar Establecimiento</h3>
+      <form method="post" action="{% url 'portal:crear_establecimiento' %}" class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-4">
+        {% csrf_token %}
+        <div>
+          <label class="mb-1 block text-xs font-semibold text-slate-700">Código (3 dígitos) *</label>
+          {{ form_establecimiento.codigo }}
+          {% if form_establecimiento.codigo.errors %}
+            <p class="mt-1 text-xs text-rose-600">{{ form_establecimiento.codigo.errors|striptags }}</p>
+          {% endif %}
+        </div>
+        <div>
+          <label class="mb-1 block text-xs font-semibold text-slate-700">Nombre Sucursal</label>
+          {{ form_establecimiento.nombre }}
+        </div>
+        <div class="sm:col-span-2">
+          <label class="mb-1 block text-xs font-semibold text-slate-700">Dirección Establecimiento *</label>
+          {{ form_establecimiento.direccion }}
+          {% if form_establecimiento.direccion.errors %}
+            <p class="mt-1 text-xs text-rose-600">{{ form_establecimiento.direccion.errors|striptags }}</p>
+          {% endif %}
+        </div>
+        <div class="flex items-center justify-between sm:col-span-4">
+          <label class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <input type="checkbox" name="activo" checked class="h-4 w-4 rounded border-slate-300 text-indigo-600">
+            Activo
+          </label>
+          <div class="flex gap-2">
+            <button type="button" @click="modalEstab = false" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">Cancelar</button>
+            <button type="submit" class="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white">Guardar Establecimiento</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <!-- Formulario colapsable Nuevo Punto de Emision -->
+    <div x-show="modalPunto" x-cloak class="mt-5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-5">
+      <h3 class="text-xs font-bold uppercase tracking-wide text-indigo-950">Agregar Punto de Emisión</h3>
+      <form method="post" action="{% url 'portal:crear_punto_emision' %}" class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-4">
+        {% csrf_token %}
+        <div>
+          <label class="mb-1 block text-xs font-semibold text-slate-700">Establecimiento *</label>
+          {{ form_punto.establecimiento }}
+        </div>
+        <div>
+          <label class="mb-1 block text-xs font-semibold text-slate-700">Punto (3 dígitos) *</label>
+          {{ form_punto.codigo }}
+          {% if form_punto.codigo.errors %}
+            <p class="mt-1 text-xs text-rose-600">{{ form_punto.codigo.errors|striptags }}</p>
+          {% endif %}
+        </div>
+        <div>
+          <label class="mb-1 block text-xs font-semibold text-slate-700">Descripción</label>
+          {{ form_punto.descripcion }}
+        </div>
+        <div>
+          <label class="mb-1 block text-xs font-semibold text-slate-700">Próximo Secuencial *</label>
+          {{ form_punto.secuencial_siguiente }}
+          {% if form_punto.secuencial_siguiente.errors %}
+            <p class="mt-1 text-xs text-rose-600">{{ form_punto.secuencial_siguiente.errors|striptags }}</p>
+          {% endif %}
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-4 sm:col-span-4">
+          <div class="flex items-center gap-5">
+            <label class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <input type="checkbox" name="es_principal" class="h-4 w-4 rounded border-slate-300 text-indigo-600">
+              Punto Principal
+            </label>
+            <label class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <input type="checkbox" name="activo" checked class="h-4 w-4 rounded border-slate-300 text-indigo-600">
+              Activo
+            </label>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" @click="modalPunto = false" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">Cancelar</button>
+            <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white">Guardar Punto</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <!-- Listado de Establecimientos y sus Puntos -->
+    <div class="mt-6 space-y-4">
+      {% for est in establecimientos %}
+        <div class="rounded-xl border border-slate-200 p-4" x-data="{ editEstab: false }">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="font-mono text-sm font-bold text-slate-900">Establecimiento {{ est.codigo }}</span>
+              <span class="ml-2 text-sm font-semibold text-slate-700">{{ est.nombre }}</span>
+              {% if not est.activo %}
+                <span class="ml-2 rounded bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">Inactivo</span>
+              {% endif %}
+              <p class="text-xs text-slate-500">{{ est.direccion }}</p>
+            </div>
+            <button type="button" @click="editEstab = !editEstab"
+                    class="text-xs font-semibold text-indigo-600 hover:underline">
+              Editar establecimiento
+            </button>
+          </div>
+
+          <!-- Edicion inline del Establecimiento -->
+          <form x-show="editEstab" x-cloak method="post" action="{% url 'portal:editar_establecimiento' est.id %}"
+                class="mt-3 grid grid-cols-1 gap-3 rounded-lg bg-slate-50 p-3 sm:grid-cols-4">
+            {% csrf_token %}
+            <input type="text" name="codigo" value="{{ est.codigo }}" maxlength="3"
+                   class="rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs">
+            <input type="text" name="nombre" value="{{ est.nombre }}" placeholder="Nombre"
+                   class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs">
+            <input type="text" name="direccion" value="{{ est.direccion }}" placeholder="Dirección"
+                   class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs sm:col-span-2">
+            <div class="flex items-center justify-between sm:col-span-4">
+              <label class="flex items-center gap-2 text-xs font-medium text-slate-700">
+                <input type="checkbox" name="activo" {% if est.activo %}checked{% endif %}> Activo
+              </label>
+              <button type="submit" class="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">
+                Actualizar
+              </button>
+            </div>
+          </form>
+
+          <!-- Puntos de emision del establecimiento -->
+          <div class="mt-3 divide-y divide-slate-100 border-t border-slate-100 pt-2">
+            {% for pto in est.puntos_emision.all %}
+              <div class="py-2.5" x-data="{ editPto: false }">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div class="flex flex-wrap items-center gap-2.5">
+                    <span class="rounded-md bg-slate-100 px-2 py-1 font-mono font-bold text-slate-800">
+                      Serie {{ est.codigo }}-{{ pto.codigo }}
+                    </span>
+                    <span class="font-medium text-slate-700">{{ pto.descripcion }}</span>
+                    {% if pto.es_principal %}
+                      <span class="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700">Principal</span>
+                    {% endif %}
+                    {% if not pto.activo %}
+                      <span class="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">Inactivo</span>
+                    {% endif %}
+                  </div>
+
+                  <div class="flex items-center gap-4">
+                    <span class="font-mono text-slate-600">
+                      Próxima factura: <strong class="text-slate-900">{{ pto.secuencial_siguiente|stringformat:"09d" }}</strong>
+                    </span>
+                    <button type="button" @click="editPto = !editPto" class="font-semibold text-indigo-600 hover:underline">
+                      Configurar secuencial
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Edicion inline del Punto de Emision / Secuencial -->
+                <form x-show="editPto" x-cloak method="post" action="{% url 'portal:editar_punto_emision' pto.id %}"
+                      class="mt-2.5 grid grid-cols-1 gap-3 rounded-lg bg-indigo-50/50 p-3 sm:grid-cols-4">
+                  {% csrf_token %}
+                  <input type="hidden" name="establecimiento" value="{{ est.id }}">
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600">Código Punto</label>
+                    <input type="text" name="codigo" value="{{ pto.codigo }}" maxlength="3"
+                           class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600">Descripción</label>
+                    <input type="text" name="descripcion" value="{{ pto.descripcion }}"
+                           class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600">Próximo Secuencial</label>
+                    <input type="number" name="secuencial_siguiente" value="{{ pto.secuencial_siguiente }}" min="1"
+                           class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs">
+                  </div>
+                  <div class="flex flex-col justify-end gap-2">
+                    <div class="flex items-center gap-3 text-xs">
+                      <label class="flex items-center gap-1.5">
+                        <input type="checkbox" name="es_principal" {% if pto.es_principal %}checked{% endif %}> Principal
+                      </label>
+                      <label class="flex items-center gap-1.5">
+                        <input type="checkbox" name="activo" {% if pto.activo %}checked{% endif %}> Activo
+                      </label>
+                    </div>
+                    <button type="submit" class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white">
+                      Guardar Punto
+                    </button>
+                  </div>
+                </form>
+              </div>
+            {% empty %}
+              <p class="py-2 text-xs text-slate-400">Sin puntos de emisión en este establecimiento.</p>
+            {% endfor %}
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

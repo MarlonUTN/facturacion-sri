@@ -13,6 +13,9 @@ class EmisorAPIKeyAuthentication(authentication.BaseAuthentication):
 
     keyword = 'ApiKey'
 
+    def authenticate_header(self, request):
+        return self.keyword
+
     def authenticate(self, request):
         auth_header = authentication.get_authorization_header(request).split()
 

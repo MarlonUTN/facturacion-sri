@@ -4,8 +4,10 @@ ficha tecnica del SRI, a partir de un Emisor y los datos ya calculados
 de un Comprobante + sus DetalleComprobante.
 """
 
-from lxml import etree
+from decimal import Decimal
+from django.conf import settings
 from django.utils import timezone
+from lxml import etree
 
 
 def _sub(parent, tag, texto=''):
@@ -17,16 +19,25 @@ def _sub(parent, tag, texto=''):
 def construir_xml_factura(emisor, comprobante, detalles, resumen_por_tarifa, formas_pago):
     """
     emisor: instancia de Emisor
-    comprobante: instancia de Comprobante (ya con clave_acceso, secuencial,
-                 totales, comprador asignados)
-    detalles: lista de DetalleComprobante (o dicts equivalentes)
+    comprobante: instancia de Comprobante (con clave_acceso, secuencial, serie snapshot)
+    detalles: lista de DetalleComprobante
     resumen_por_tarifa: lista de dicts {codigo_porcentaje, base_imponible, valor}
-    formas_pago: lista de dicts {codigo, total} p.ej.
-                 [{'codigo': '01', 'total': 25.50}]  # 01 = efectivo
+    formas_pago: lista de dicts {codigo, total, plazo?, unidad_tiempo?}
 
     Devuelve el XML como string (utf-8, sin firmar todavia).
     """
     factura = etree.Element('factura', id='comprobante', version='1.1.0')
+
+    cod_estab = getattr(comprobante, 'codigo_establecimiento', '') or emisor.codigo_establecimiento
+    cod_pto = getattr(comprobante, 'codigo_punto_emision', '') or emisor.codigo_punto_emision
+    dir_estab = (
+        getattr(comprobante, 'direccion_establecimiento', '')
+        or emisor.direccion_establecimiento
+        or emisor.direccion_matriz
+    )
+    leyenda_regimen = getattr(emisor, 'leyenda_regimen', '') or (
+        'CONTRIBUYENTE RÉGIMEN RIMPE' if getattr(emisor, 'es_rimpe_emprendedor', False) else ''
+    )
 
     # ---- infoTributaria ----
     info_trib = etree.SubElement(factura, 'infoTributaria')
@@ -38,30 +49,34 @@ def construir_xml_factura(emisor, comprobante, detalles, resumen_por_tarifa, for
     _sub(info_trib, 'ruc', emisor.ruc)
     _sub(info_trib, 'claveAcceso', comprobante.clave_acceso)
     _sub(info_trib, 'codDoc', '01')
-    _sub(info_trib, 'estab', emisor.codigo_establecimiento)
-    _sub(info_trib, 'ptoEmi', emisor.codigo_punto_emision)
+    _sub(info_trib, 'estab', cod_estab)
+    _sub(info_trib, 'ptoEmi', cod_pto)
     _sub(info_trib, 'secuencial', str(comprobante.secuencial).zfill(9))
     _sub(info_trib, 'dirMatriz', emisor.direccion_matriz)
-    if emisor.contribuyente_especial:
-        _sub(info_trib, 'contribuyenteEspecial', emisor.contribuyente_especial)
 
     # ---- infoFactura ----
+    total_descuento = sum((Decimal(str(d.descuento)) for d in detalles), Decimal('0.00'))
+
     info_factura = etree.SubElement(factura, 'infoFactura')
     _sub(info_factura, 'fechaEmision', timezone.localtime(comprobante.creado_en).strftime('%d/%m/%Y'))
-    _sub(info_factura, 'dirEstablecimiento', emisor.direccion_establecimiento)
+    if dir_estab:
+        _sub(info_factura, 'dirEstablecimiento', dir_estab)
     if emisor.contribuyente_especial:
         _sub(info_factura, 'contribuyenteEspecial', emisor.contribuyente_especial)
     _sub(info_factura, 'obligadoContabilidad', 'SI' if emisor.obligado_contabilidad else 'NO')
     _sub(info_factura, 'tipoIdentificacionComprador', comprobante.tipo_identificacion_comprador)
     _sub(info_factura, 'razonSocialComprador', comprobante.razon_social_comprador)
     _sub(info_factura, 'identificacionComprador', comprobante.identificacion_comprador)
+    dir_comprador = (getattr(comprobante, 'direccion_comprador', '') or '').strip()
+    if dir_comprador:
+        _sub(info_factura, 'direccionComprador', dir_comprador)
     _sub(info_factura, 'totalSinImpuestos', f'{comprobante.total_sin_impuestos:.2f}')
-    _sub(info_factura, 'totalDescuento', '0.00')
+    _sub(info_factura, 'totalDescuento', f'{total_descuento:.2f}')
 
     total_con_impuestos = etree.SubElement(info_factura, 'totalConImpuestos')
     for r in resumen_por_tarifa:
         ti = etree.SubElement(total_con_impuestos, 'totalImpuesto')
-        _sub(ti, 'codigo', '2')  # 2 = IVA (catalogo de impuestos del SRI)
+        _sub(ti, 'codigo', '2')  # 2 = IVA
         _sub(ti, 'codigoPorcentaje', r['codigo_porcentaje'])
         _sub(ti, 'baseImponible', f"{r['base_imponible']:.2f}")
         _sub(ti, 'valor', f"{r['valor']:.2f}")
@@ -74,7 +89,10 @@ def construir_xml_factura(emisor, comprobante, detalles, resumen_por_tarifa, for
     for fp in formas_pago:
         pago = etree.SubElement(pagos, 'pago')
         _sub(pago, 'formaPago', fp['codigo'])
-        _sub(pago, 'total', f"{float(fp['total']):.2f}")
+        _sub(pago, 'total', f"{Decimal(str(fp['total'])):.2f}")
+        if fp.get('plazo'):
+            _sub(pago, 'plazo', fp['plazo'])
+            _sub(pago, 'unidadTiempo', fp.get('unidad_tiempo', 'dias'))
 
     # ---- detalles ----
     detalles_el = etree.SubElement(factura, 'detalles')
@@ -96,8 +114,6 @@ def construir_xml_factura(emisor, comprobante, detalles, resumen_por_tarifa, for
         _sub(impuesto, 'valor', f'{d.valor_iva:.2f}')
 
     # ---- infoAdicional ----
-    from django.conf import settings
-
     campos_adicionales = []
     if getattr(comprobante, 'email_comprador', ''):
         campos_adicionales.append(('Email', comprobante.email_comprador))
@@ -106,15 +122,11 @@ def construir_xml_factura(emisor, comprobante, detalles, resumen_por_tarifa, for
     if comprobante.referencia_externa:
         campos_adicionales.append(('ReferenciaPOS', comprobante.referencia_externa))
 
-    # RUC del desarrollador/distribuidor del sistema (Resolucion
-    # NAC-DGERCGC26-00000027): obligatorio en TODO comprobante,
-    # independientemente del emisor.
     if settings.DISTRIBUIDOR_RUC:
         campos_adicionales.append(('RUC Proveedor Sistema', settings.DISTRIBUIDOR_RUC))
 
-    # Leyenda RIMPE Emprendedor (solo si este emisor esta marcado como tal).
-    if emisor.es_rimpe_emprendedor:
-        campos_adicionales.append(('Regimen', 'CONTRIBUYENTE RÉGIMEN RIMPE'))
+    if leyenda_regimen:
+        campos_adicionales.append(('Regimen', leyenda_regimen))
 
     if campos_adicionales:
         info_adicional = etree.SubElement(factura, 'infoAdicional')

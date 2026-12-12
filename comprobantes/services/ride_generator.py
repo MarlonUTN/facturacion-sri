@@ -1,27 +1,45 @@
 """
 Genera el RIDE (Representacion Impresa del Documento Electronico) en
-PDF, a partir de un Comprobante ya AUTORIZADO. Esto es lo que se
-imprime o se envia al cliente -- el XML es para el SRI, el RIDE es
-para el humano.
-
-Estructura basada en lo que exige la ficha tecnica del SRI para el
-RIDE de factura: datos del emisor, numero de autorizacion, clave de
-acceso (en texto Y en codigo de barras), datos del comprador, detalle
-de items, totales, e informacion de pago.
+PDF, a partir de un Comprobante ya AUTORIZADO.
 """
 
+from decimal import Decimal
 import io
+import logging
+
 from django.utils import timezone
-from reportlab.lib.pagesizes import letter
-from reportlab.lib.units import mm
-from reportlab.lib import colors
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.platypus import (
-    SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage,
-)
+from PIL import Image as PILImage
 from reportlab.graphics.barcode import code128
-from reportlab.graphics.shapes import Drawing
-from reportlab.graphics import renderPDF
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    Image as RLImage,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+logger = logging.getLogger(__name__)
+
+NOMBRES_FORMAS_PAGO = {
+    'efectivo': 'Sin utilización del sistema financiero (Efectivo)',
+    'credito': 'Sin utilización del sistema financiero (Crédito)',
+    'tarjeta_debito': 'Tarjeta de débito',
+    'tarjeta_credito': 'Tarjeta de crédito',
+    'transferencia': 'Otros con utilización del sistema financiero',
+    '01': 'Sin utilización del sistema financiero',
+    '15': 'Compensación de deudas',
+    '16': 'Tarjeta de débito',
+    '17': 'Dinero electrónico',
+    '18': 'Tarjeta prepago',
+    '19': 'Tarjeta de crédito',
+    '20': 'Otros con utilización del sistema financiero',
+    '21': 'Endoso de títulos',
+}
 
 
 def _generar_barcode(clave_acceso: str, alto_mm=15):
@@ -29,16 +47,39 @@ def _generar_barcode(clave_acceso: str, alto_mm=15):
     return code128.Code128(clave_acceso, barHeight=alto_mm * mm, barWidth=0.28)
 
 
+def _construir_logo_flowable(logo_bytes, max_ancho_mm=48, max_alto_mm=20):
+    if not logo_bytes:
+        return None
+    try:
+        raw = bytes(logo_bytes)
+        with PILImage.open(io.BytesIO(raw)) as pil_img:
+            ancho_px, alto_px = pil_img.size
+        if ancho_px <= 0 or alto_px <= 0:
+            return None
+
+        max_w = max_ancho_mm * mm
+        max_h = max_alto_mm * mm
+        escala = min(max_w / ancho_px, max_h / alto_px)
+        return RLImage(io.BytesIO(raw), width=ancho_px * escala, height=alto_px * escala)
+    except Exception:
+        logger.warning('No se pudo renderizar el logo del emisor en el RIDE.', exc_info=True)
+        return None
+
+
 def generar_ride(emisor, comprobante, detalles) -> bytes:
     """
     Devuelve los bytes del PDF del RIDE. detalles: iterable de
     DetalleComprobante (o similar) del comprobante.
     """
+    detalles_lista = list(detalles)
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
-        buffer, pagesize=letter,
-        topMargin=12 * mm, bottomMargin=12 * mm,
-        leftMargin=12 * mm, rightMargin=12 * mm,
+        buffer,
+        pagesize=letter,
+        topMargin=12 * mm,
+        bottomMargin=12 * mm,
+        leftMargin=12 * mm,
+        rightMargin=12 * mm,
     )
 
     styles = getSampleStyleSheet()
@@ -50,33 +91,57 @@ def generar_ride(emisor, comprobante, detalles) -> bytes:
 
     elementos = []
 
-    # ---- Encabezado: datos del emisor (izq) + caja de factura (der) ----
     ambiente_texto = 'PRUEBAS' if emisor.ambiente == '1' else 'PRODUCCIÓN'
+    cod_estab = getattr(comprobante, 'codigo_establecimiento', '') or emisor.codigo_establecimiento
+    cod_pto = getattr(comprobante, 'codigo_punto_emision', '') or emisor.codigo_punto_emision
+    dir_estab = (
+        getattr(comprobante, 'direccion_establecimiento', '')
+        or emisor.direccion_establecimiento
+        or emisor.direccion_matriz
+    )
+    leyenda_regimen = getattr(emisor, 'leyenda_regimen', '') or (
+        'CONTRIBUYENTE RÉGIMEN RIMPE' if getattr(emisor, 'es_rimpe_emprendedor', False) else ''
+    )
 
-    info_emisor = [
-        Paragraph(emisor.razon_social, estilo_titulo),
-        Paragraph(emisor.nombre_comercial or '', estilo_normal),
-        Paragraph(f'Dirección Matriz: {emisor.direccion_matriz}', estilo_normal),
-        Paragraph(f'Dirección Sucursal: {emisor.direccion_establecimiento}', estilo_normal),
+    info_emisor = []
+    logo_flowable = _construir_logo_flowable(getattr(emisor, 'logo_bytes', None))
+    if logo_flowable is not None:
+        logo_flowable.hAlign = 'LEFT'
+        info_emisor.append(logo_flowable)
+        info_emisor.append(Spacer(1, 2 * mm))
+
+    info_emisor.append(Paragraph(emisor.razon_social, estilo_titulo))
+    if emisor.nombre_comercial:
+        info_emisor.append(Paragraph(emisor.nombre_comercial, estilo_normal))
+    info_emisor.append(Paragraph(f'Dirección Matriz: {emisor.direccion_matriz}', estilo_normal))
+    if dir_estab:
+        info_emisor.append(Paragraph(f'Dirección Sucursal: {dir_estab}', estilo_normal))
+    if emisor.contribuyente_especial:
+        info_emisor.append(
+            Paragraph(f'Contribuyente Especial Nro: {emisor.contribuyente_especial}', estilo_normal)
+        )
+    info_emisor.append(
         Paragraph(
             f"Obligado a llevar contabilidad: {'SI' if emisor.obligado_contabilidad else 'NO'}",
             estilo_normal,
-        ),
-    ]
+        )
+    )
+    if leyenda_regimen:
+        info_emisor.append(Paragraph(leyenda_regimen, estilo_negrita))
 
     if comprobante.fecha_autorizacion:
         fecha_autorizacion_texto = timezone.localtime(comprobante.fecha_autorizacion).strftime('%d/%m/%Y %H:%M:%S')
     else:
         fecha_autorizacion_texto = 'No disponible'
 
-    numero_factura = f'{emisor.codigo_establecimiento}-{emisor.codigo_punto_emision}-{comprobante.secuencial}'
+    numero_factura = f'{cod_estab}-{cod_pto}-{str(comprobante.secuencial).zfill(9)}'
     info_factura = [
         Paragraph(f'R.U.C.: {emisor.ruc}', estilo_negrita),
         Paragraph('FACTURA', estilo_titulo),
         Paragraph(f'No. {numero_factura}', estilo_negrita),
-        Paragraph(f'NÚMERO DE AUTORIZACIÓN:', estilo_pequeno),
+        Paragraph('NÚMERO DE AUTORIZACIÓN:', estilo_pequeno),
         Paragraph(comprobante.numero_autorizacion or '(pendiente)', estilo_pequeno),
-        Paragraph(f'FECHA Y HORA DE AUTORIZACIÓN:', estilo_pequeno),
+        Paragraph('FECHA Y HORA DE AUTORIZACIÓN:', estilo_pequeno),
         Paragraph(fecha_autorizacion_texto, estilo_pequeno),
         Paragraph(f'AMBIENTE: {ambiente_texto}', estilo_pequeno),
         Paragraph('EMISIÓN: NORMAL', estilo_pequeno),
@@ -92,6 +157,7 @@ def generar_ride(emisor, comprobante, detalles) -> bytes:
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
         ('LEFTPADDING', (0, 0), (-1, -1), 6),
         ('TOPPADDING', (0, 0), (-1, -1), 6),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
     ]))
     elementos.append(tabla_encabezado)
     elementos.append(Spacer(1, 4 * mm))
@@ -135,10 +201,12 @@ def generar_ride(emisor, comprobante, detalles) -> bytes:
     # ---- Detalle de items ----
     encabezados = ['Cód.', 'Descripción', 'Cant.', 'P. Unit.', 'Desc.', 'IVA', 'P. Total']
     filas = [encabezados]
-    for d in detalles:
+    total_descuento = Decimal('0.00')
+    for d in detalles_lista:
+        total_descuento += Decimal(str(d.descuento))
         filas.append([
             d.codigo_principal,
-            d.descripcion,
+            Paragraph(d.descripcion, estilo_normal),
             f'{d.cantidad:.2f}',
             f'{d.precio_unitario_sin_impuesto:.4f}',
             f'{d.descuento:.2f}',
@@ -169,35 +237,37 @@ def generar_ride(emisor, comprobante, detalles) -> bytes:
     pagos = comprobante.payload_original.get('pagos', [])
     filas_pago = [[Paragraph('<b>Forma de Pago</b>', estilo_normal), Paragraph('<b>Valor</b>', estilo_normal)]]
     for p in pagos:
-        filas_pago.append([p.get('forma_pago', ''), f"{float(p.get('total', 0)):.2f}"])
-    tabla_pagos = Table(filas_pago, colWidths=[45 * mm, 30 * mm])
+        codigo_fp = str(p.get('forma_pago', ''))
+        etiqueta_fp = NOMBRES_FORMAS_PAGO.get(codigo_fp, codigo_fp)
+        filas_pago.append([Paragraph(etiqueta_fp, estilo_pequeno), f"{float(p.get('total', 0)):.2f}"])
+
+    tabla_pagos = Table(filas_pago, colWidths=[58 * mm, 25 * mm])
     tabla_pagos.setStyle(TableStyle([
         ('GRID', (0, 0), (-1, -1), 0.4, colors.grey),
         ('FONTSIZE', (0, 0), (-1, -1), 8),
         ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
     ]))
 
     filas_totales = [
         ['Subtotal sin impuestos:', f'{comprobante.total_sin_impuestos:.2f}'],
+        ['Total descuento:', f'{total_descuento:.2f}'],
         ['IVA:', f'{comprobante.total_iva:.2f}'],
         ['VALOR TOTAL:', f'{comprobante.importe_total:.2f}'],
     ]
-    tabla_totales = Table(filas_totales, colWidths=[45 * mm, 30 * mm])
+    tabla_totales = Table(filas_totales, colWidths=[50 * mm, 30 * mm])
+    idx_total = len(filas_totales) - 1
     tabla_totales.setStyle(TableStyle([
         ('GRID', (0, 0), (-1, -1), 0.4, colors.grey),
         ('FONTSIZE', (0, 0), (-1, -1), 8),
         ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
-        ('FONTNAME', (0, 2), (-1, 2), 'Helvetica-Bold'),
-        ('BACKGROUND', (0, 2), (-1, 2), colors.HexColor('#ecf0f1')),
+        ('FONTNAME', (0, idx_total), (-1, idx_total), 'Helvetica-Bold'),
+        ('BACKGROUND', (0, idx_total), (-1, idx_total), colors.HexColor('#ecf0f1')),
     ]))
 
-    tabla_pie = Table([[tabla_pagos, tabla_totales]], colWidths=[90 * mm, 90 * mm])
+    tabla_pie = Table([[tabla_pagos, tabla_totales]], colWidths=[95 * mm, 85 * mm])
     tabla_pie.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP')]))
     elementos.append(tabla_pie)
-
-    if emisor.es_rimpe_emprendedor:
-        elementos.append(Spacer(1, 3 * mm))
-        elementos.append(Paragraph('CONTRIBUYENTE RÉGIMEN RIMPE', estilo_negrita))
 
     doc.build(elementos)
     return buffer.getvalue()

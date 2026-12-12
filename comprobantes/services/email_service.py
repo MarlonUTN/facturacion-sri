@@ -7,6 +7,7 @@ de emision ante demoras o caidas del proveedor de correo.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parseaddr
 import logging
 import os
 from pathlib import Path
@@ -118,8 +119,32 @@ def construir_xml_autorizado_sri(comprobante: Comprobante) -> bytes:
 
 def obtener_numero_factura(comprobante: Comprobante) -> str:
     emisor = comprobante.emisor
+    cod_estab = getattr(comprobante, 'codigo_establecimiento', '') or emisor.codigo_establecimiento
+    cod_pto = getattr(comprobante, 'codigo_punto_emision', '') or emisor.codigo_punto_emision
     secuencial = str(comprobante.secuencial).zfill(9)
-    return f'{emisor.codigo_establecimiento}-{emisor.codigo_punto_emision}-{secuencial}'
+    return f'{cod_estab}-{cod_pto}-{secuencial}'
+
+
+def obtener_remitente_por_emisor(emisor) -> tuple[str, list[str]]:
+    """
+    Construye el header `From` usando el Nombre Comercial (o Razon Social) del
+    Emisor junto al correo tecnico autenticado en el servidor, y configura
+    `Reply-To` hacia el correo de contacto del Emisor si esta definido.
+    """
+    nombre_emisor = (emisor.nombre_comercial or emisor.razon_social or 'Facturación Electrónica').strip()
+    nombre_limpio = nombre_emisor.replace('"', '').replace('\r', ' ').replace('\n', ' ').strip()
+    _, correo_tecnico = parseaddr(settings.DEFAULT_FROM_EMAIL)
+    if correo_tecnico and '@' in correo_tecnico:
+        from_header = f'"{nombre_limpio} - Facturación Electrónica" <{correo_tecnico}>'
+    else:
+        from_header = settings.DEFAULT_FROM_EMAIL
+
+    reply_to = []
+    email_contacto = (getattr(emisor, 'email_contacto', '') or '').strip()
+    if es_email_valido(email_contacto):
+        reply_to.append(email_contacto)
+
+    return from_header, reply_to
 
 
 def construir_mensaje_factura(
@@ -176,11 +201,14 @@ def construir_mensaje_factura(
     else:
         xml_bytes = normalizar_contenido_adjunto(xml_source)
 
+    from_email, reply_to = obtener_remitente_por_emisor(emisor)
+
     mensaje = EmailMultiAlternatives(
         subject=asunto,
         body=cuerpo_texto,
-        from_email=settings.DEFAULT_FROM_EMAIL,
+        from_email=from_email,
         to=[destinatario.strip()],
+        reply_to=reply_to or None,
     )
     mensaje.attach_alternative(cuerpo_html, 'text/html')
     mensaje.attach(nombre_pdf, pdf_bytes, 'application/pdf')
@@ -198,10 +226,6 @@ def enviar_correo_comprobante(
     """
     Ejecuta el envio del correo para un comprobante AUTORIZADO y persiste
     el estado de trazabilidad (email_sent, email_sent_at, email_error).
-
-    Nunca propaga excepciones de red/SMTP: captura cualquier fallo, lo
-    registra en logs y en comprobante.email_error, y devuelve un dict con
-    el resultado detallado.
     """
     if comprobante.estado != Comprobante.ESTADO_AUTORIZADO:
         return {
@@ -265,8 +289,12 @@ def enviar_correo_comprobante(
     comprobante.email_sent_at = ahora
     comprobante.email_error = ''
 
-    # Si era un cliente identificado sin email previo y se indico uno en reenvio manual, lo guardamos
-    if es_reenvio_manual and destinatario_override and not comprobante.email_comprador and not es_consumidor_final(comprobante):
+    if (
+        es_reenvio_manual
+        and destinatario_override
+        and not comprobante.email_comprador
+        and not es_consumidor_final(comprobante)
+    ):
         comprobante.email_comprador = destinatario
         campos_actualizar.append('email_comprador')
 
@@ -306,8 +334,7 @@ def _tarea_envio_background(comprobante_id: int) -> None:
 def encolar_envio_correo_factura(comprobante: Comprobante) -> None:
     """
     Dispara el envio automatico tras autorizar en el SRI sin bloquear
-    la respuesta HTTP. Si el comprobante es Consumidor Final o no tiene
-    correo valido, retorna de inmediato sin abrir hilos ni conexiones extra.
+    la respuesta HTTP.
     """
     try:
         if comprobante.estado != Comprobante.ESTADO_AUTORIZADO:

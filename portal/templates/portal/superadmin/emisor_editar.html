@@ -1,0 +1,130 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Gestionar Emisor {{ emisor_obj.ruc }} | Superadmin{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-3xl space-y-6">
+  <div>
+    <a href="{% url 'portal:superadmin_dashboard' %}" class="text-xs font-semibold text-slate-500 hover:text-slate-800">
+      &larr; Volver al listado de emisores
+    </a>
+    <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">
+          {{ emisor_obj.razon_social|default:"Emisor sin Razón Social" }}
+        </h1>
+        <p class="mt-0.5 font-mono text-sm font-semibold text-slate-600">RUC: {{ emisor_obj.ruc }} (Fijo)</p>
+      </div>
+      <span class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold {% if emisor_obj.activo %}bg-emerald-100 text-emerald-800{% else %}bg-rose-100 text-rose-800{% endif %}">
+        {% if emisor_obj.activo %}Activo{% else %}Suspendido{% endif %}
+      </span>
+    </div>
+  </div>
+
+  <!-- Tarjeta resumen tecnico (Firma, Facturas y API Key) -->
+  <div class="grid grid-cols-1 gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:grid-cols-3">
+    <div>
+      <p class="text-[11px] font-semibold uppercase text-slate-400">Firma Electrónica (.p12)</p>
+      <p class="mt-1 text-sm font-bold text-slate-900">{{ emisor_obj.estado_certificado }}</p>
+      {% if emisor_obj.certificado_vencimiento %}
+        <p class="text-xs text-slate-500">Vence: {{ emisor_obj.certificado_vencimiento|date:"d/m/Y" }}</p>
+      {% endif %}
+    </div>
+
+    <div>
+      <p class="text-[11px] font-semibold uppercase text-slate-400">Comprobantes Emitidos</p>
+      <p class="mt-1 text-sm font-bold text-slate-900">
+        {{ emisor_obj.comprobantes_autorizados }} autorizados
+      </p>
+      <p class="text-xs text-slate-500">{{ emisor_obj.total_comprobantes }} registrados en total</p>
+    </div>
+
+    <div x-data="{ verKey: false }">
+      <p class="text-[11px] font-semibold uppercase text-slate-400">API Key (Integración POS)</p>
+      <div class="mt-1 flex items-center gap-2">
+        <code x-show="verKey" x-cloak class="break-all rounded bg-slate-100 px-2 py-1 text-[11px] text-slate-800">{{ emisor_obj.api_key }}</code>
+        <span x-show="!verKey" class="font-mono text-xs text-slate-400">••••••••••••••••</span>
+        <button type="button" @click="verKey = !verKey" class="text-xs font-semibold text-indigo-600 hover:underline">
+          <span x-text="verKey ? 'Ocultar' : 'Mostrar'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Formulario de gestion de cuenta -->
+  <form method="post" class="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
+    {% csrf_token %}
+    <h2 class="border-b border-slate-100 pb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+      Cuenta de Usuario y Estado del Servicio
+    </h2>
+
+    {% if not emisor_obj.usuario %}
+      <div class="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+        Este emisor opera actualmente <strong>solo por API (POS)</strong> y no tiene usuario web asignado.
+        Si completas los campos de correo, usuario y contraseña abajo, se le habilitará también el acceso al Portal Web sin afectar su API Key actual.
+      </div>
+    {% endif %}
+
+    <div>
+      <label for="{{ form.razon_social.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+        {{ form.razon_social.label }}
+      </label>
+      {{ form.razon_social }}
+      {% if form.razon_social.errors %}
+        <p class="mt-1 text-xs font-medium text-rose-600">{{ form.razon_social.errors|striptags }}</p>
+      {% endif %}
+    </div>
+
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div>
+        <label for="{{ form.email.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+          {{ form.email.label }}
+        </label>
+        {{ form.email }}
+        {% if form.email.errors %}
+          <p class="mt-1 text-xs font-medium text-rose-600">{{ form.email.errors|striptags }}</p>
+        {% endif %}
+      </div>
+
+      <div>
+        <label for="{{ form.username.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+          {{ form.username.label }}
+        </label>
+        {{ form.username }}
+        {% if form.username.errors %}
+          <p class="mt-1 text-xs font-medium text-rose-600">{{ form.username.errors|striptags }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div>
+      <label for="{{ form.nueva_password.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">
+        {{ form.nueva_password.label }}
+      </label>
+      {{ form.nueva_password }}
+      {% if form.nueva_password.errors %}
+        <p class="mt-1 text-xs font-medium text-rose-600">{{ form.nueva_password.errors|striptags }}</p>
+      {% endif %}
+    </div>
+
+    <div class="border-t border-slate-100 pt-4">
+      <label class="flex cursor-pointer items-center gap-2.5">
+        <input type="checkbox" name="activo" {% if form.activo.value %}checked{% endif %}
+               class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600">
+        <span class="text-xs font-semibold text-slate-700">{{ form.activo.label }}</span>
+      </label>
+    </div>
+
+    <div class="flex items-center justify-end gap-3 pt-2">
+      <a href="{% url 'portal:superadmin_dashboard' %}"
+         class="rounded-lg border border-slate-300 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+        Cancelar
+      </a>
+      <button type="submit"
+              class="rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800">
+        Guardar Cambios
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}
