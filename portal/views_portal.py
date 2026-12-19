@@ -28,14 +28,37 @@ class PortalDashboardView(EmisorRequiredMixin, TemplateView):
 
         agregados = Comprobante.objects.filter(emisor=emisor).aggregate(
             total=Count('id'),
-            autorizados=Count('id', filter=Q(estado=Comprobante.ESTADO_AUTORIZADO)),
+            autorizados=Count(
+                'id',
+                filter=Q(
+                    estado=Comprobante.ESTADO_AUTORIZADO,
+                    tipo_comprobante=Comprobante.TIPO_FACTURA,
+                ),
+            ),
+            notas_credito_autorizadas=Count(
+                'id',
+                filter=Q(
+                    estado=Comprobante.ESTADO_AUTORIZADO,
+                    tipo_comprobante=Comprobante.TIPO_NOTA_CREDITO,
+                ),
+            ),
             con_error=Count(
                 'id',
                 filter=Q(estado__in=[Comprobante.ESTADO_ERROR, Comprobante.ESTADO_NO_AUTORIZADO]),
             ),
             monto_autorizado=Sum(
                 'importe_total',
-                filter=Q(estado=Comprobante.ESTADO_AUTORIZADO),
+                filter=Q(
+                    estado=Comprobante.ESTADO_AUTORIZADO,
+                    tipo_comprobante=Comprobante.TIPO_FACTURA,
+                ),
+            ),
+            monto_notas_credito=Sum(
+                'importe_total',
+                filter=Q(
+                    estado=Comprobante.ESTADO_AUTORIZADO,
+                    tipo_comprobante=Comprobante.TIPO_NOTA_CREDITO,
+                ),
             ),
         )
 
@@ -44,6 +67,9 @@ class PortalDashboardView(EmisorRequiredMixin, TemplateView):
             .order_by('-creado_en')[:5]
         )
 
+        monto_facturado = agregados['monto_autorizado'] or 0
+        monto_nc = agregados['monto_notas_credito'] or 0
+
         ctx.update({
             'nav_seccion': 'dashboard',
             'punto_principal': punto_principal,
@@ -51,8 +77,11 @@ class PortalDashboardView(EmisorRequiredMixin, TemplateView):
             'resumen': {
                 'total': agregados['total'] or 0,
                 'autorizados': agregados['autorizados'] or 0,
+                'notas_credito_autorizadas': agregados['notas_credito_autorizadas'] or 0,
                 'con_error': agregados['con_error'] or 0,
-                'monto_autorizado': agregados['monto_autorizado'] or 0,
+                'monto_autorizado': monto_facturado,
+                'monto_notas_credito': monto_nc,
+                'monto_neto': monto_facturado - monto_nc,
             },
             'ultimos_comprobantes': ultimos_comprobantes,
         })

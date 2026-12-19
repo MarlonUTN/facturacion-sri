@@ -256,7 +256,7 @@ class Emisor(models.Model):
         max_emitido = max(
             (
                 int(sec)
-                for sec in self.comprobantes.values_list('secuencial', flat=True)
+                for sec in self.comprobantes.filter(tipo_comprobante='01').values_list('secuencial', flat=True)
                 if sec and sec.isdigit()
             ),
             default=0,
@@ -341,6 +341,7 @@ class PuntoEmision(models.Model):
     )
     descripcion = models.CharField(max_length=200, blank=True, default='Caja Principal')
     secuencial_siguiente = models.PositiveIntegerField(default=1)
+    secuencial_nota_credito_siguiente = models.PositiveIntegerField(default=1, db_default=1)
     es_principal = models.BooleanField(default=False)
     activo = models.BooleanField(default=True)
     creado_en = models.DateTimeField(auto_now_add=True)
@@ -403,7 +404,10 @@ class PuntoEmision(models.Model):
                 ComprobanteModel = apps.get_model('comprobantes', 'Comprobante')
                 tiene_previos = (
                     emisor_sec > 1
-                    or ComprobanteModel.objects.filter(emisor_id=punto.establecimiento.emisor_id).exists()
+                    or ComprobanteModel.objects.filter(
+                        emisor_id=punto.establecimiento.emisor_id,
+                        tipo_comprobante='01',
+                    ).exists()
                 )
                 if tiene_previos and emisor_sec >= actual:
                     actual = emisor_sec + 1
@@ -418,4 +422,40 @@ class PuntoEmision(models.Model):
                     secuencial_factura=actual,
                 )
             self.secuencial_siguiente = punto.secuencial_siguiente
+            return actual
+
+    def tomar_siguiente_secuencial_nota_credito(self) -> int:
+        """
+        Reserva atomicamente el secuencial actual de Nota de Crédito (codDoc='04')
+        y deja preparado el siguiente (+1) usando bloqueo de fila (SELECT ... FOR UPDATE).
+        """
+        with transaction.atomic():
+            punto = (
+                PuntoEmision.objects.select_for_update()
+                .select_related('establecimiento')
+                .get(pk=self.pk)
+            )
+            actual = punto.secuencial_nota_credito_siguiente
+
+            from django.apps import apps
+            ComprobanteModel = apps.get_model('comprobantes', 'Comprobante')
+            existentes_nc = ComprobanteModel.objects.filter(
+                emisor_id=punto.establecimiento.emisor_id,
+                tipo_comprobante='04',
+                codigo_establecimiento=punto.establecimiento.codigo,
+                codigo_punto_emision=punto.codigo,
+            ).values_list('secuencial', flat=True)
+            max_nc = max(
+                (int(s) for s in existentes_nc if s and s.isdigit()),
+                default=0,
+            )
+            if max_nc >= actual:
+                actual = max_nc + 1
+
+            punto.secuencial_nota_credito_siguiente = actual + 1
+            PuntoEmision.objects.filter(pk=punto.pk).update(
+                secuencial_nota_credito_siguiente=punto.secuencial_nota_credito_siguiente,
+                actualizado_en=timezone.now(),
+            )
+            self.secuencial_nota_credito_siguiente = punto.secuencial_nota_credito_siguiente
             return actual

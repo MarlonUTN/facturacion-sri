@@ -10,22 +10,43 @@
       <h1 class="text-2xl font-bold tracking-tight text-slate-900">Historial de Comprobantes</h1>
       <p class="mt-1 text-sm text-slate-500">
         {{ resumen_filtro.autorizados }} autorizados de {{ resumen_filtro.total }} filtrados
-        &bull; Total autorizado: <strong class="text-slate-900">${{ resumen_filtro.suma_autorizados|floatformat:2 }}</strong>
+        &bull; Facturado: <strong class="text-slate-900">${{ resumen_filtro.suma_autorizados|floatformat:2 }}</strong>
+        {% if resumen_filtro.suma_nc_autorizadas %}
+          &bull; Notas Crédito: <strong class="text-amber-800">-${{ resumen_filtro.suma_nc_autorizadas|floatformat:2 }}</strong>
+          &bull; Neto: <strong class="text-emerald-700">${{ resumen_filtro.suma_neta|floatformat:2 }}</strong>
+        {% endif %}
       </p>
     </div>
-    <a href="{% url 'portal:nueva_factura' %}"
-       class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700">
-      + Nueva Factura
-    </a>
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{% url 'portal:nueva_nota_credito' %}"
+         class="inline-flex items-center justify-center rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900 shadow-sm hover:bg-amber-100">
+        + Nota de Crédito
+      </a>
+      <a href="{% url 'portal:nueva_factura' %}"
+         class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700">
+        + Nueva Factura
+      </a>
+    </div>
   </div>
 
-  <!-- Filtros por fecha, cliente y estado SRI -->
-  <form method="get" class="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-5">
+  <!-- Filtros por fecha, cliente, tipo y estado SRI -->
+  <form method="get" class="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-6">
     <div class="sm:col-span-2">
       <label class="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Cliente / Secuencial / Clave</label>
       <input type="text" name="q" value="{{ filtros.q }}"
              placeholder="Nombre, RUC/Cédula o secuencial..."
              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none">
+    </div>
+
+    <div>
+      <label class="mb-1 block text-[11px] font-semibold uppercase text-slate-400">Tipo Doc.</label>
+      <select name="tipo"
+              class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-700 focus:border-indigo-600 focus:outline-none">
+        <option value="">Todos</option>
+        {% for val, label in tipos_choices %}
+          <option value="{{ val }}" {% if filtros.tipo == val %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
     </div>
 
     <div>
@@ -56,8 +77,8 @@
       </div>
     </div>
 
-    {% if filtros.q or filtros.estado or filtros.fecha_desde or filtros.fecha_hasta %}
-      <div class="sm:col-span-5 text-right">
+    {% if filtros.q or filtros.tipo or filtros.estado or filtros.fecha_desde or filtros.fecha_hasta %}
+      <div class="sm:col-span-6 text-right">
         <a href="{% url 'portal:comprobantes_lista' %}" class="text-xs font-semibold text-slate-500 hover:text-slate-800">
           Limpiar filtros
         </a>
@@ -71,7 +92,7 @@
       <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
         <thead class="bg-slate-50 font-semibold uppercase tracking-wider text-slate-500">
           <tr>
-            <th class="px-5 py-3.5">Factura No.</th>
+            <th class="px-5 py-3.5">Comprobante</th>
             <th class="px-4 py-3.5">Fecha</th>
             <th class="px-4 py-3.5">Cliente</th>
             <th class="px-4 py-3.5 text-right">Total</th>
@@ -84,10 +105,19 @@
           {% for c in comprobantes %}
             <tr class="hover:bg-slate-50/70">
               <td class="px-5 py-3.5">
-                <a href="{% url 'portal:comprobante_detalle' c.id %}"
-                   class="font-mono font-bold text-indigo-600 hover:underline">
-                  {{ c.numero_comprobante }}
-                </a>
+                <div class="flex items-center gap-1.5">
+                  <span class="inline-flex rounded px-1.5 py-0.5 text-[10px] font-bold uppercase
+                    {% if c.es_nota_credito %}bg-amber-100 text-amber-900{% else %}bg-indigo-50 text-indigo-700{% endif %}">
+                    {% if c.es_nota_credito %}NC{% else %}FAC{% endif %}
+                  </span>
+                  <a href="{% url 'portal:comprobante_detalle' c.id %}"
+                     class="font-mono font-bold text-indigo-600 hover:underline">
+                    {{ c.numero_comprobante }}
+                  </a>
+                </div>
+                {% if c.es_nota_credito and c.num_doc_modificado %}
+                  <div class="mt-0.5 text-[10px] text-amber-800">Modifica: {{ c.num_doc_modificado }}</div>
+                {% endif %}
                 {% if c.referencia_externa %}
                   <div class="text-[10px] text-slate-400">POS: {{ c.referencia_externa }}</div>
                 {% endif %}
@@ -147,6 +177,13 @@
                       </button>
                     </form>
                   {% endif %}
+                  {% if c.puede_emitir_nota_credito %}
+                    <a href="{% url 'portal:nueva_nota_credito' %}?factura={{ c.id }}"
+                       class="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100"
+                       title="Emitir Nota de Crédito">
+                      Nota Crédito
+                    </a>
+                  {% endif %}
                 </div>
               </td>
             </tr>
@@ -166,13 +203,13 @@
         <span>Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
         <div class="flex gap-2">
           {% if page_obj.has_previous %}
-            <a href="?page={{ page_obj.previous_page_number }}&q={{ filtros.q }}&estado={{ filtros.estado }}&fecha_desde={{ filtros.fecha_desde }}&fecha_hasta={{ filtros.fecha_hasta }}"
+            <a href="?page={{ page_obj.previous_page_number }}&q={{ filtros.q }}&tipo={{ filtros.tipo }}&estado={{ filtros.estado }}&fecha_desde={{ filtros.fecha_desde }}&fecha_hasta={{ filtros.fecha_hasta }}"
                class="rounded-lg border border-slate-300 px-3 py-1 font-semibold hover:bg-slate-50">
               Anterior
             </a>
           {% endif %}
           {% if page_obj.has_next %}
-            <a href="?page={{ page_obj.next_page_number }}&q={{ filtros.q }}&estado={{ filtros.estado }}&fecha_desde={{ filtros.fecha_desde }}&fecha_hasta={{ filtros.fecha_hasta }}"
+            <a href="?page={{ page_obj.next_page_number }}&q={{ filtros.q }}&tipo={{ filtros.tipo }}&estado={{ filtros.estado }}&fecha_desde={{ filtros.fecha_desde }}&fecha_hasta={{ filtros.fecha_hasta }}"
                class="rounded-lg border border-slate-300 px-3 py-1 font-semibold hover:bg-slate-50">
               Siguiente
             </a>

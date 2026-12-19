@@ -1,0 +1,683 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Nueva Nota de Crédito | {{ emisor.ruc }}{% endblock %}
+
+{% block content %}
+{% if bloqueado_onboarding %}
+  <!-- Guardia de Onboarding: Bloquea la emision si falta configuracion fiscal o firma .p12 -->
+  <div class="mx-auto max-w-3xl">
+    <div class="rounded-2xl border border-amber-300 bg-white p-8 shadow-sm">
+      <div class="flex items-start gap-4">
+        <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-lg font-bold text-amber-700">
+          !
+        </div>
+        <div class="flex-1">
+          <h1 class="text-lg font-bold text-slate-900">
+            Emisión bloqueada: Configuración fiscal o firma electrónica pendiente
+          </h1>
+          <p class="mt-1 text-sm text-slate-600">
+            Para emitir Notas de Crédito electrónicas ante el SRI con el RUC
+            <span class="font-mono font-semibold text-slate-900">{{ emisor.ruc }}</span>,
+            primero debes completar los siguientes requisitos:
+          </p>
+
+          <ul class="mt-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs font-medium text-amber-950">
+            {% for pendiente in pendientes_onboarding %}
+              <li class="flex items-center gap-2">
+                <span class="h-1.5 w-1.5 rounded-full bg-amber-600"></span>
+                <span>{{ pendiente }}</span>
+              </li>
+            {% endfor %}
+          </ul>
+
+          <div class="mt-6 flex flex-wrap items-center gap-3">
+            <a href="{% url 'portal:configuracion' %}"
+               class="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700">
+              Completar Configuración Fiscal y Firma (.p12) &rarr;
+            </a>
+            <a href="{% url 'portal:dashboard' %}"
+               class="rounded-lg border border-slate-300 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              Volver al resumen
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+{% else %}
+  {{ facturas_elegibles|json_script:"facturas-elegibles-json" }}
+  {{ clientes_catalogo|json_script:"catalogo-clientes-nc-json" }}
+  {{ productos_catalogo|json_script:"catalogo-productos-nc-json" }}
+  {{ estado_inicial|json_script:"nc-estado-inicial-json" }}
+
+  <div x-data="notaCreditoApp('{{ tarifa_iva_default }}', '{{ factura_preseleccionada_id|default:'' }}')" class="space-y-6">
+    <!-- Encabezado -->
+    <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-2xl font-bold tracking-tight text-slate-900">Emitir Nota de Crédito (Devolución / Anulación)</h1>
+          <span class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+            codDoc 04 &bull; SRI
+          </span>
+        </div>
+        <p class="mt-1 text-xs text-slate-500">
+          Reversa total o parcialmente una factura autorizada (excepto Consumidor Final) por devolución, anulación o descuento.
+        </p>
+      </div>
+      <a href="{% url 'portal:comprobantes_lista' %}"
+         class="text-xs font-semibold text-indigo-600 hover:underline">
+        Ver historial de comprobantes &rarr;
+      </a>
+    </div>
+
+    {% if errores_emision %}
+      <div class="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900 shadow-sm">
+        <p class="font-bold">Por favor corrige los siguientes puntos antes de emitir:</p>
+        <ul class="mt-1.5 list-inside list-disc space-y-0.5">
+          {% for err in errores_emision %}
+            <li>{{ err }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    <form method="post" @submit="prepararEnvio($event)" class="space-y-6">
+      {% csrf_token %}
+      <input type="hidden" name="modo_sustento" :value="modoSustento">
+      <input type="hidden" name="factura_id" :value="modoSustento === 'interna' ? (facturaIdSeleccionada || '') : ''">
+      <input type="hidden" name="items_json" :value="JSON.stringify(items)">
+
+      <!-- Bloque 1: Punto de Emision + Seleccion de Factura Sustento -->
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <!-- Punto de Emision (Secuencial NC) -->
+        <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">1. Serie de Nota de Crédito</h2>
+          <div class="mt-3">
+            <label class="mb-1 block text-xs font-semibold text-slate-700">Punto de emisión y próximo secuencial NC</label>
+            <select name="punto_emision_id" x-model="puntoEmisionId"
+                    class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none">
+              {% for pto in puntos_emision %}
+                <option value="{{ pto.id }}">
+                  {{ pto.serie }}-{{ pto.secuencial_nota_credito_siguiente|stringformat:"09d" }} ({{ pto.descripcion }})
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+          <p class="mt-3 text-[11px] text-slate-400">
+            Las Notas de Crédito llevan su propio secuencial independiente del de Facturas según normativa del SRI.
+          </p>
+        </div>
+
+        <!-- Factura que se modifica (Sustento) -->
+        <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">2. Factura que se Modifica (Sustento)</h2>
+            <div class="flex items-center gap-2">
+              <button type="button"
+                      @click="cambiarModo('interna')"
+                      :class="modoSustento === 'interna' ? 'bg-indigo-600 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'"
+                      class="rounded-lg px-3 py-1.5 text-xs font-semibold transition">
+                Factura emitida aquí
+              </button>
+              <button type="button"
+                      @click="cambiarModo('externa')"
+                      :class="modoSustento === 'externa' ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'"
+                      class="rounded-lg px-3 py-1.5 text-xs font-semibold transition">
+                Factura externa / anterior
+              </button>
+            </div>
+          </div>
+
+          <!-- Modo A: Seleccionar Factura Interna Autorizada -->
+          <div x-show="modoSustento === 'interna'" x-cloak class="mt-4 space-y-4">
+            <template x-if="facturasElegibles.length === 0">
+              <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+                <p class="font-bold">No hay facturas autorizadas elegibles con saldo disponible.</p>
+                <p class="mt-1">
+                  Recuerda que el SRI solo permite Notas de Crédito sobre facturas <strong>AUTORIZADAS</strong> emitidas a clientes identificados (RUC, Cédula o Pasaporte, no Consumidor Final). Si la factura fue emitida en un sistema anterior, usa la opción <strong>"Factura externa / anterior"</strong>.
+                </p>
+              </div>
+            </template>
+
+            <template x-if="facturasElegibles.length > 0">
+              <div class="space-y-4">
+                <div>
+                  <label class="mb-1 block text-xs font-semibold text-slate-700">Selecciona la factura a devolver o anular *</label>
+                  <select x-model="facturaIdSeleccionada" @change="alSeleccionarFactura()"
+                          class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs font-medium text-slate-900 focus:border-indigo-600 focus:outline-none">
+                    <option value="">-- Selecciona una factura autorizada --</option>
+                    <template x-for="f in facturasElegibles" :key="f.id">
+                      <option :value="String(f.id)"
+                              x-text="`${f.numero_comprobante} | ${f.fecha_emision_legible} | ${f.razon_social} (${f.identificacion}) | Saldo: $${Number(f.saldo_disponible).toFixed(2)}`">
+                      </option>
+                    </template>
+                  </select>
+                </div>
+
+                <!-- Tarjeta resumen de la factura seleccionada -->
+                <template x-if="facturaActiva">
+                  <div class="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 text-xs">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div class="flex items-center gap-2">
+                          <span class="font-mono text-sm font-bold text-indigo-950" x-text="'Factura ' + facturaActiva.numero_comprobante"></span>
+                          <span class="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600" x-text="'Emitida: ' + facturaActiva.fecha_emision_legible"></span>
+                        </div>
+                        <p class="mt-1 font-semibold text-slate-800" x-text="`${facturaActiva.razon_social} (${facturaActiva.identificacion})`"></p>
+                      </div>
+                      <div class="text-right">
+                        <p class="text-[11px] text-slate-500">
+                          Total factura: <strong class="font-mono text-slate-800" x-text="'$' + Number(facturaActiva.importe_total).toFixed(2)"></strong>
+                        </p>
+                        <p class="text-xs font-bold text-emerald-700">
+                          Saldo acreditable: <span class="font-mono" x-text="'$' + Number(facturaActiva.saldo_disponible).toFixed(2)"></span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div class="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-indigo-100 pt-3">
+                      <div class="flex-1 min-w-[220px]">
+                        <label class="mb-1 block text-[11px] font-semibold text-slate-600">Correo destino (RIDE + XML de la Nota de Crédito)</label>
+                        <input type="email" name="email" x-model="cliente.email" placeholder="cliente@empresa.ec"
+                               class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none">
+                      </div>
+                      <button type="button" @click="restaurarItemsFactura()"
+                              class="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50">
+                        Cargar 100% ítems de la factura
+                      </button>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </template>
+          </div>
+
+          <!-- Modo B: Factura Externa -->
+          <div x-show="modoSustento === 'externa'" x-cloak class="mt-4 space-y-4">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label class="mb-1 block text-xs font-semibold text-slate-700">Nro. Factura Modificada (001-001-000000001) *</label>
+                <input type="text" name="num_doc_modificado" x-model="sustentoExterno.num_doc_modificado"
+                       placeholder="001-001-000000123" maxlength="17"
+                       class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-600 focus:outline-none">
+              </div>
+              <div>
+                <label class="mb-1 block text-xs font-semibold text-slate-700">Fecha Emisión de la Factura *</label>
+                <input type="date" name="fecha_emision_doc_sustento" x-model="sustentoExterno.fecha_emision_doc_sustento"
+                       class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none">
+              </div>
+            </div>
+
+            <!-- Buscador rapido sobre catalogo de clientes -->
+            <div class="relative" @click.outside="mostrarSugerenciasCliente = false">
+              <label class="mb-1 block text-xs font-semibold text-slate-600">
+                Buscar comprador en mi Catálogo de Clientes
+              </label>
+              <input type="text" x-model="busquedaCliente"
+                     @focus="mostrarSugerenciasCliente = true"
+                     @input="mostrarSugerenciasCliente = true"
+                     placeholder="Escribe RUC, Cédula o nombre..."
+                     class="w-full rounded-lg border border-indigo-200 bg-indigo-50/40 px-3.5 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:bg-white focus:outline-none">
+              <div x-show="mostrarSugerenciasCliente && clientesFiltrados.length > 0"
+                   class="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+                <template x-for="c in clientesFiltrados" :key="c.id">
+                  <button type="button" @click="seleccionarCliente(c)"
+                          class="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-indigo-50">
+                    <div>
+                      <span class="font-semibold text-slate-900" x-text="c.razon_social"></span>
+                      <span class="ml-2 font-mono text-slate-500" x-text="c.identificacion"></span>
+                    </div>
+                    <span class="text-[11px] text-slate-400" x-text="c.email || ''"></span>
+                  </button>
+                </template>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label class="mb-1 block text-xs font-semibold text-slate-700">Tipo ID *</label>
+                <select name="tipo_identificacion" x-model="cliente.tipo_identificacion"
+                        class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900">
+                  <option value="04">RUC (13 dígitos)</option>
+                  <option value="05">Cédula (10 dígitos)</option>
+                  <option value="06">Pasaporte</option>
+                  <option value="08">Exterior</option>
+                </select>
+              </div>
+              <div>
+                <label class="mb-1 block text-xs font-semibold text-slate-700">Identificación *</label>
+                <input type="text" name="identificacion" x-model="cliente.identificacion" placeholder="1790012345001"
+                       class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900">
+              </div>
+              <div>
+                <label class="mb-1 block text-xs font-semibold text-slate-700">Teléfono</label>
+                <input type="text" name="telefono" x-model="cliente.telefono" placeholder="0991234567"
+                       class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900">
+              </div>
+              <div class="sm:col-span-2">
+                <label class="mb-1 block text-xs font-semibold text-slate-700">Razón Social / Nombres *</label>
+                <input type="text" name="razon_social" x-model="cliente.razon_social" placeholder="Nombre del cliente"
+                       class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900">
+              </div>
+              <div>
+                <label class="mb-1 block text-xs font-semibold text-slate-700">Correo (RIDE + XML)</label>
+                <input type="email" :name="modoSustento === 'externa' ? 'email' : ''" x-model="cliente.email" placeholder="cliente@empresa.ec"
+                       class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900">
+              </div>
+              <div class="sm:col-span-3">
+                <label class="mb-1 block text-xs font-semibold text-slate-700">Dirección</label>
+                <input type="text" name="direccion" x-model="cliente.direccion" placeholder="Dirección del cliente"
+                       class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900">
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bloque 2: Motivo de la Nota de Credito -->
+      <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">3. Motivo de la Modificación / Devolución (Obligatorio SRI)</h2>
+        <div class="mt-3 space-y-2.5">
+          <input type="text" name="motivo" x-model="motivo" maxlength="300" required
+                 placeholder="Ej. Devolución total de mercadería / Anulación de venta..."
+                 class="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none">
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span class="font-medium text-slate-400">Motivos frecuentes:</span>
+            <button type="button" @click="motivo = 'Devolución total de mercadería'"
+                    class="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-600 hover:bg-indigo-50 hover:text-indigo-700">
+              Devolución total de mercadería
+            </button>
+            <button type="button" @click="motivo = 'Devolución parcial de productos'"
+                    class="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-600 hover:bg-indigo-50 hover:text-indigo-700">
+              Devolución parcial de productos
+            </button>
+            <button type="button" @click="motivo = 'Anulación de factura por error en emisión'"
+                    class="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-600 hover:bg-indigo-50 hover:text-indigo-700">
+              Anulación por error en emisión
+            </button>
+            <button type="button" @click="motivo = 'Descuento posterior sobre venta'"
+                    class="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-600 hover:bg-indigo-50 hover:text-indigo-700">
+              Descuento posterior
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bloque 3: Detalle de Items a Devolver / Acreditar + Resumen -->
+      <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div class="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center">
+          <div>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">4. Ítems a Devolver o Acreditar</h2>
+            <p class="mt-0.5 text-xs text-slate-500">
+              Para una devolución parcial, ajusta las cantidades o quita las líneas que el cliente sí conservó.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="relative" @click.outside="mostrarSugerenciasProd = false">
+              <input type="text" x-model="busquedaProducto"
+                     @focus="mostrarSugerenciasProd = true"
+                     @input="mostrarSugerenciasProd = true"
+                     placeholder="+ Buscar en catálogo..."
+                     class="w-60 rounded-lg border border-indigo-200 bg-indigo-50/50 px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-600 focus:bg-white focus:outline-none">
+              <div x-show="mostrarSugerenciasProd && productosFiltrados.length > 0" x-cloak
+                   class="absolute right-0 z-20 mt-1 max-h-60 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+                <template x-for="p in productosFiltrados" :key="p.id">
+                  <button type="button" @click="agregarDesdeCatalogo(p)"
+                          class="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-indigo-50">
+                    <div class="truncate pr-2">
+                      <span class="font-mono font-bold text-indigo-700" x-text="p.codigo"></span>
+                      <span class="ml-1.5 text-slate-800" x-text="p.descripcion"></span>
+                    </div>
+                    <span class="shrink-0 font-mono font-semibold text-slate-700" x-text="'$' + Number(p.precio_unitario).toFixed(2)"></span>
+                  </button>
+                </template>
+              </div>
+            </div>
+
+            <button type="button" @click="agregarLineaLibre()"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              + Línea Manual
+            </button>
+          </div>
+        </div>
+
+        <div class="mt-4 overflow-x-auto">
+          <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
+            <thead class="bg-slate-50 font-semibold uppercase text-slate-500">
+              <tr>
+                <th class="px-3 py-2.5 w-28">Código</th>
+                <th class="px-3 py-2.5">Descripción</th>
+                <th class="px-3 py-2.5 w-24 text-right">Cant.</th>
+                <th class="px-3 py-2.5 w-32 text-right">P. Unit. (sin IVA)</th>
+                <th class="px-3 py-2.5 w-28 text-right">Desc. ($)</th>
+                <th class="px-3 py-2.5 w-32">Tarifa IVA</th>
+                <th class="px-3 py-2.5 w-28 text-right">Subtotal</th>
+                <th class="px-2 py-2.5 w-10"></th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              <template x-for="(item, idx) in items" :key="idx">
+                <tr>
+                  <td class="px-2 py-2">
+                    <input type="text" x-model="item.codigo" maxlength="25" placeholder="COD-01"
+                           class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs">
+                  </td>
+                  <td class="px-2 py-2">
+                    <input type="text" x-model="item.descripcion" maxlength="300" required placeholder="Descripción"
+                           class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
+                  </td>
+                  <td class="px-2 py-2">
+                    <input type="number" step="0.01" min="0.0001" x-model="item.cantidad" required
+                           class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-xs">
+                  </td>
+                  <td class="px-2 py-2">
+                    <input type="number" step="0.0001" min="0.0001" x-model="item.precio_unitario_sin_impuesto" required
+                           class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-xs">
+                  </td>
+                  <td class="px-2 py-2">
+                    <input type="number" step="0.01" min="0" x-model="item.descuento"
+                           class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-xs">
+                  </td>
+                  <td class="px-2 py-2">
+                    <select x-model="item.codigo_porcentaje_iva"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs">
+                      <option value="4">IVA 15%</option>
+                      <option value="0">IVA 0%</option>
+                      <option value="5">IVA 5%</option>
+                      <option value="8">IVA 8%</option>
+                      <option value="6">No objeto</option>
+                      <option value="7">Exento</option>
+                    </select>
+                  </td>
+                  <td class="px-3 py-2 text-right font-mono font-semibold text-slate-900"
+                      x-text="'$' + subtotalLinea(item).toFixed(2)">
+                  </td>
+                  <td class="px-2 py-2 text-center">
+                    <button type="button" @click="eliminarLinea(idx)"
+                            x-show="items.length > 1"
+                            class="rounded p-1 font-bold text-rose-500 hover:bg-rose-50 hover:text-rose-700"
+                            title="Quitar línea">
+                      &times;
+                    </button>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Pie: Resumen y Boton de Autorizacion -->
+        <div class="mt-6 flex flex-col items-end justify-between gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center">
+          <div class="max-w-md text-xs text-slate-500">
+            <template x-if="excedeSaldoFactura">
+              <div class="rounded-xl border border-rose-200 bg-rose-50 p-3 font-semibold text-rose-700">
+                El valor de esta Nota de Crédito ($<span x-text="totales.importeTotal.toFixed(2)"></span>) supera el saldo disponible de la factura seleccionada ($<span x-text="Number(facturaActiva.saldo_disponible).toFixed(2)"></span>).
+              </div>
+            </template>
+          </div>
+
+          <div class="w-full max-w-sm space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-5 text-xs">
+            <div class="flex justify-between text-slate-600">
+              <span>Subtotal 15%:</span>
+              <span class="font-mono font-semibold text-slate-800" x-text="'$' + totales.base15.toFixed(2)"></span>
+            </div>
+            <div class="flex justify-between text-slate-600">
+              <span>Subtotal 0% / Otros:</span>
+              <span class="font-mono font-semibold text-slate-800" x-text="'$' + totales.baseOtras.toFixed(2)"></span>
+            </div>
+            <div class="flex justify-between text-slate-600">
+              <span>Total Descuento:</span>
+              <span class="font-mono text-slate-700" x-text="'$' + totales.descuento.toFixed(2)"></span>
+            </div>
+            <div class="flex justify-between border-t border-slate-200 pt-2 text-slate-700">
+              <span class="font-semibold">Subtotal sin Impuestos:</span>
+              <span class="font-mono font-semibold" x-text="'$' + totales.subtotalSinImpuestos.toFixed(2)"></span>
+            </div>
+            <div class="flex justify-between text-slate-700">
+              <span class="font-semibold">IVA:</span>
+              <span class="font-mono font-semibold" x-text="'$' + totales.iva.toFixed(2)"></span>
+            </div>
+            <div class="flex justify-between border-t border-slate-200 pt-2.5 text-base font-bold text-slate-900">
+              <span>VALOR MODIFICACIÓN:</span>
+              <span class="font-mono text-indigo-600" x-text="'$' + totales.importeTotal.toFixed(2)"></span>
+            </div>
+
+            <button type="submit"
+                    :disabled="enviando || excedeSaldoFactura || (modoSustento === 'interna' && !facturaIdSeleccionada)"
+                    class="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+              <span x-show="!enviando">Firmar y Autorizar Nota de Crédito</span>
+              <span x-show="enviando" x-cloak>Firmando y enviando al SRI...</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <script>
+    function redondear2(num) {
+      return Math.round((num + Number.EPSILON) * 100) / 100;
+    }
+
+    function notaCreditoApp(tarifaDefault, preseleccionId) {
+      const facturasElegibles = JSON.parse(document.getElementById('facturas-elegibles-json').textContent || '[]');
+      const catalogoClientes = JSON.parse(document.getElementById('catalogo-clientes-nc-json').textContent || '[]');
+      const catalogoProductos = JSON.parse(document.getElementById('catalogo-productos-nc-json').textContent || '[]');
+      const inicial = JSON.parse(document.getElementById('nc-estado-inicial-json').textContent || 'null');
+
+      const tasas = { '4': 15, '0': 0, '5': 5, '8': 8, '6': 0, '7': 0 };
+
+      let modoInicial = inicial ? inicial.modo_sustento : (facturasElegibles.length > 0 || preseleccionId ? 'interna' : 'externa');
+      let facturaIdInicial = inicial ? String(inicial.factura_id || '') : String(preseleccionId || '');
+      if (!facturaIdInicial && modoInicial === 'interna' && facturasElegibles.length === 1) {
+        facturaIdInicial = String(facturasElegibles[0].id);
+      }
+
+      const facturaPre = facturasElegibles.find(f => String(f.id) === facturaIdInicial) || null;
+
+      let itemsIniciales;
+      if (inicial && inicial.items && inicial.items.length > 0) {
+        itemsIniciales = inicial.items;
+      } else if (facturaPre && facturaPre.items && facturaPre.items.length > 0) {
+        itemsIniciales = JSON.parse(JSON.stringify(facturaPre.items));
+      } else {
+        itemsIniciales = [{
+          codigo: 'DEV-01',
+          descripcion: '',
+          cantidad: 1,
+          precio_unitario_sin_impuesto: '',
+          descuento: 0,
+          codigo_porcentaje_iva: tarifaDefault || '4',
+        }];
+      }
+
+      return {
+        facturasElegibles,
+        catalogoClientes,
+        catalogoProductos,
+        modoSustento: modoInicial,
+        facturaIdSeleccionada: facturaIdInicial,
+        puntoEmisionId: inicial && inicial.punto_emision_id
+          ? String(inicial.punto_emision_id)
+          : (facturaPre && facturaPre.punto_emision_id ? facturaPre.punto_emision_id : '{{ punto_principal.id|default:"" }}'),
+        motivo: inicial ? inicial.motivo : (facturaPre ? 'Devolución total de mercadería' : ''),
+        sustentoExterno: {
+          num_doc_modificado: inicial ? (inicial.num_doc_modificado || '') : '',
+          fecha_emision_doc_sustento: inicial ? (inicial.fecha_emision_doc_sustento || '') : '',
+        },
+        cliente: {
+          tipo_identificacion: inicial ? inicial.tipo_identificacion : (facturaPre ? facturaPre.tipo_identificacion : '04'),
+          identificacion: inicial ? inicial.identificacion : (facturaPre ? facturaPre.identificacion : ''),
+          razon_social: inicial ? inicial.razon_social : (facturaPre ? facturaPre.razon_social : ''),
+          email: inicial ? inicial.email : (facturaPre ? facturaPre.email : ''),
+          direccion: inicial ? inicial.direccion : (facturaPre ? facturaPre.direccion : ''),
+          telefono: inicial ? inicial.telefono : (facturaPre ? facturaPre.telefono : ''),
+        },
+        items: itemsIniciales,
+        busquedaCliente: '',
+        busquedaProducto: '',
+        mostrarSugerenciasCliente: false,
+        mostrarSugerenciasProd: false,
+        enviando: false,
+
+        get facturaActiva() {
+          if (this.modoSustento !== 'interna' || !this.facturaIdSeleccionada) return null;
+          return this.facturasElegibles.find(f => String(f.id) === String(this.facturaIdSeleccionada)) || null;
+        },
+
+        get excedeSaldoFactura() {
+          if (!this.facturaActiva) return false;
+          return this.totales.importeTotal > (Number(this.facturaActiva.saldo_disponible) + 0.001);
+        },
+
+        get clientesFiltrados() {
+          const term = this.busquedaCliente.trim().toLowerCase();
+          if (!term) return this.catalogoClientes.slice(0, 12);
+          return this.catalogoClientes.filter(c =>
+            c.identificacion.toLowerCase().includes(term) ||
+            c.razon_social.toLowerCase().includes(term) ||
+            (c.email || '').toLowerCase().includes(term)
+          ).slice(0, 15);
+        },
+
+        get productosFiltrados() {
+          const term = this.busquedaProducto.trim().toLowerCase();
+          if (!term) return this.catalogoProductos.slice(0, 15);
+          return this.catalogoProductos.filter(p =>
+            p.codigo.toLowerCase().includes(term) ||
+            p.descripcion.toLowerCase().includes(term)
+          ).slice(0, 15);
+        },
+
+        cambiarModo(nuevoModo) {
+          this.modoSustento = nuevoModo;
+          if (nuevoModo === 'interna' && this.facturaActiva) {
+            this.alSeleccionarFactura();
+          }
+        },
+
+        alSeleccionarFactura() {
+          const f = this.facturaActiva;
+          if (!f) return;
+          this.cliente.tipo_identificacion = f.tipo_identificacion;
+          this.cliente.identificacion = f.identificacion;
+          this.cliente.razon_social = f.razon_social;
+          this.cliente.email = f.email || '';
+          this.cliente.direccion = f.direccion || '';
+          this.cliente.telefono = f.telefono || '';
+          if (f.punto_emision_id) {
+            this.puntoEmisionId = String(f.punto_emision_id);
+          }
+          if (!this.motivo) {
+            this.motivo = 'Devolución total de mercadería';
+          }
+          this.restaurarItemsFactura();
+        },
+
+        restaurarItemsFactura() {
+          if (this.facturaActiva && this.facturaActiva.items) {
+            this.items = JSON.parse(JSON.stringify(this.facturaActiva.items));
+          }
+        },
+
+        seleccionarCliente(c) {
+          this.cliente.tipo_identificacion = c.tipo_identificacion;
+          this.cliente.identificacion = c.identificacion;
+          this.cliente.razon_social = c.razon_social;
+          this.cliente.email = c.email || '';
+          this.cliente.direccion = c.direccion || '';
+          this.cliente.telefono = c.telefono || '';
+          this.busquedaCliente = '';
+          this.mostrarSugerenciasCliente = false;
+        },
+
+        agregarDesdeCatalogo(p) {
+          const primeraVacia = (
+            this.items.length === 1 &&
+            !this.items[0].descripcion &&
+            !this.items[0].precio_unitario_sin_impuesto
+          );
+          const nueva = {
+            codigo: p.codigo,
+            descripcion: p.descripcion,
+            cantidad: 1,
+            precio_unitario_sin_impuesto: Number(p.precio_unitario),
+            descuento: 0,
+            codigo_porcentaje_iva: p.codigo_porcentaje_iva,
+          };
+          if (primeraVacia) {
+            this.items[0] = nueva;
+          } else {
+            this.items.push(nueva);
+          }
+          this.busquedaProducto = '';
+          this.mostrarSugerenciasProd = false;
+        },
+
+        agregarLineaLibre() {
+          const num = String(this.items.length + 1).padStart(2, '0');
+          this.items.push({
+            codigo: `DEV-${num}`,
+            descripcion: '',
+            cantidad: 1,
+            precio_unitario_sin_impuesto: '',
+            descuento: 0,
+            codigo_porcentaje_iva: tarifaDefault || '4',
+          });
+        },
+
+        eliminarLinea(idx) {
+          if (this.items.length > 1) {
+            this.items.splice(idx, 1);
+          }
+        },
+
+        subtotalLinea(item) {
+          const cant = parseFloat(item.cantidad) || 0;
+          const precio = parseFloat(item.precio_unitario_sin_impuesto) || 0;
+          const desc = parseFloat(item.descuento) || 0;
+          return Math.max(0, redondear2(cant * precio - desc));
+        },
+
+        get totales() {
+          let base15 = 0;
+          let baseOtras = 0;
+          let descuento = 0;
+          let iva = 0;
+
+          for (const item of this.items) {
+            const sub = this.subtotalLinea(item);
+            const desc = redondear2(parseFloat(item.descuento) || 0);
+            const tasa = tasas[item.codigo_porcentaje_iva] || 0;
+            const valIva = redondear2(sub * tasa / 100);
+
+            if (item.codigo_porcentaje_iva === '4') {
+              base15 += sub;
+            } else {
+              baseOtras += sub;
+            }
+            descuento += desc;
+            iva += valIva;
+          }
+
+          const subtotalSinImpuestos = redondear2(base15 + baseOtras);
+          iva = redondear2(iva);
+          return {
+            base15: redondear2(base15),
+            baseOtras: redondear2(baseOtras),
+            descuento: redondear2(descuento),
+            subtotalSinImpuestos,
+            iva,
+            importeTotal: redondear2(subtotalSinImpuestos + iva),
+          };
+        },
+
+        prepararEnvio() {
+          this.enviando = true;
+        },
+      };
+    }
+  </script>
+{% endif %}
+{% endblock %}

@@ -214,11 +214,13 @@ class PuntoEmisionForm(forms.ModelForm):
             'codigo',
             'descripcion',
             'secuencial_siguiente',
+            'secuencial_nota_credito_siguiente',
             'es_principal',
             'activo',
         ]
         labels = {
-            'secuencial_siguiente': 'Próximo secuencial a emitir',
+            'secuencial_siguiente': 'Próximo secuencial Factura',
+            'secuencial_nota_credito_siguiente': 'Próximo secuencial Nota de Crédito',
             'es_principal': 'Usar como punto de emisión principal (por defecto)',
         }
         widgets = {
@@ -232,6 +234,9 @@ class PuntoEmisionForm(forms.ModelForm):
             'secuencial_siguiente': forms.NumberInput(
                 attrs={'class': INPUT_CSS + ' font-mono', 'min': '1'}
             ),
+            'secuencial_nota_credito_siguiente': forms.NumberInput(
+                attrs={'class': INPUT_CSS + ' font-mono', 'min': '1'}
+            ),
         }
 
     def __init__(self, *args, emisor: Emisor, **kwargs):
@@ -240,6 +245,7 @@ class PuntoEmisionForm(forms.ModelForm):
         self.fields['establecimiento'].queryset = Establecimiento.objects.filter(
             emisor=emisor
         ).order_by('codigo')
+        self.fields['secuencial_nota_credito_siguiente'].required = False
 
     def clean_codigo(self):
         codigo = (self.cleaned_data.get('codigo') or '').strip().zfill(3)
@@ -252,6 +258,13 @@ class PuntoEmisionForm(forms.ModelForm):
         estab = cleaned.get('establecimiento')
         codigo = cleaned.get('codigo')
         secuencial = cleaned.get('secuencial_siguiente')
+        secuencial_nc = cleaned.get('secuencial_nota_credito_siguiente')
+        if secuencial_nc is None:
+            if self.instance and self.instance.pk:
+                secuencial_nc = self.instance.secuencial_nota_credito_siguiente
+            else:
+                secuencial_nc = 1
+            cleaned['secuencial_nota_credito_siguiente'] = secuencial_nc
         activo = bool(cleaned.get('activo'))
 
         if estab and estab.emisor_id != self.emisor.id:
@@ -277,6 +290,7 @@ class PuntoEmisionForm(forms.ModelForm):
                 else:
                     existentes = Comprobante.objects.filter(
                         emisor=self.emisor,
+                        tipo_comprobante=Comprobante.TIPO_FACTURA,
                         codigo_establecimiento=estab.codigo,
                         codigo_punto_emision=codigo,
                     ).values_list('secuencial', flat=True)
@@ -291,6 +305,32 @@ class PuntoEmisionForm(forms.ModelForm):
                             f'Ya existen facturas emitidas en la serie {estab.codigo}-{codigo} '
                             f'hasta el secuencial {str(max_emitido).zfill(9)}. '
                             f'El próximo secuencial debe ser {min_valido} o superior.',
+                        )
+
+            if secuencial_nc is not None:
+                if secuencial_nc < 1 or secuencial_nc > 999999999:
+                    self.add_error(
+                        'secuencial_nota_credito_siguiente',
+                        'El secuencial de Nota de Crédito debe estar entre 1 y 999999999.',
+                    )
+                else:
+                    existentes_nc = Comprobante.objects.filter(
+                        emisor=self.emisor,
+                        tipo_comprobante=Comprobante.TIPO_NOTA_CREDITO,
+                        codigo_establecimiento=estab.codigo,
+                        codigo_punto_emision=codigo,
+                    ).values_list('secuencial', flat=True)
+                    max_nc = max(
+                        (int(s) for s in existentes_nc if s and s.isdigit()),
+                        default=0,
+                    )
+                    if max_nc > 0 and secuencial_nc <= max_nc:
+                        min_nc_valido = str(max_nc + 1).zfill(9)
+                        self.add_error(
+                            'secuencial_nota_credito_siguiente',
+                            f'Ya existen notas de crédito emitidas en la serie {estab.codigo}-{codigo} '
+                            f'hasta el secuencial {str(max_nc).zfill(9)}. '
+                            f'El próximo secuencial debe ser {min_nc_valido} o superior.',
                         )
 
         if not activo and self.instance and self.instance.pk:

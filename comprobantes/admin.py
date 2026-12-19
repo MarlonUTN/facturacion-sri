@@ -15,11 +15,11 @@ class DetalleComprobanteInline(admin.TabularInline):
 @admin.register(Comprobante)
 class ComprobanteAdmin(admin.ModelAdmin):
     list_display = (
-        'numero_comprobante', 'emisor', 'razon_social_comprador',
+        'tipo_comprobante', 'numero_comprobante', 'emisor', 'razon_social_comprador',
         'email_comprador', 'importe_total', 'estado',
         'email_sent', 'email_sent_at', 'creado_en',
     )
-    list_filter = ('estado', 'email_sent', 'emisor')
+    list_filter = ('tipo_comprobante', 'estado', 'email_sent', 'emisor')
     search_fields = (
         'secuencial', 'clave_acceso', 'numero_autorizacion',
         'identificacion_comprador', 'razon_social_comprador', 'email_comprador',

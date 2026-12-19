@@ -170,10 +170,18 @@ def construir_mensaje_factura(
 
     nombre_pdf = f'RIDE_{numero_factura}.pdf'
     nombre_xml = f'XML_{numero_factura}.xml'
+    es_nc = getattr(comprobante, 'tipo_comprobante', '01') == '04'
+    tipo_doc_titulo = 'NOTA DE CRÉDITO' if es_nc else 'FACTURA'
+    tipo_doc_etiqueta = 'Nota de Crédito' if es_nc else 'Factura'
+    tipo_doc_texto = 'nota de crédito electrónica' if es_nc else 'factura electrónica'
 
     contexto = {
         'emisor': emisor,
         'comprobante': comprobante,
+        'es_nota_credito': es_nc,
+        'tipo_doc_titulo': tipo_doc_titulo,
+        'tipo_doc_etiqueta': tipo_doc_etiqueta,
+        'tipo_doc_texto': tipo_doc_texto,
         'nombre_emisor': nombre_emisor,
         'numero_factura': numero_factura,
         'fecha_emision': fecha_emision,
@@ -188,7 +196,10 @@ def construir_mensaje_factura(
     cuerpo_texto = render_to_string('comprobantes/email/factura_autorizada.txt', contexto)
     cuerpo_html = render_to_string('comprobantes/email/factura_autorizada.html', contexto)
 
-    asunto = f'Factura Electrónica No. {numero_factura} - {nombre_emisor}'
+    if es_nc:
+        asunto = f'Nota de Crédito Electrónica No. {numero_factura} - {nombre_emisor}'
+    else:
+        asunto = f'Factura Electrónica No. {numero_factura} - {nombre_emisor}'
 
     if pdf_source is None:
         detalles = list(comprobante.detalles.all())

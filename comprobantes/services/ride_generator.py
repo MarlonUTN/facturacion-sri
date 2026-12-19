@@ -134,10 +134,12 @@ def generar_ride(emisor, comprobante, detalles) -> bytes:
     else:
         fecha_autorizacion_texto = 'No disponible'
 
+    es_nc = getattr(comprobante, 'tipo_comprobante', '01') == '04'
+    titulo_doc = 'NOTA DE CRÉDITO' if es_nc else 'FACTURA'
     numero_factura = f'{cod_estab}-{cod_pto}-{str(comprobante.secuencial).zfill(9)}'
     info_factura = [
         Paragraph(f'R.U.C.: {emisor.ruc}', estilo_negrita),
-        Paragraph('FACTURA', estilo_titulo),
+        Paragraph(titulo_doc, estilo_titulo),
         Paragraph(f'No. {numero_factura}', estilo_negrita),
         Paragraph('NÚMERO DE AUTORIZACIÓN:', estilo_pequeno),
         Paragraph(comprobante.numero_autorizacion or '(pendiente)', estilo_pequeno),
@@ -188,6 +190,22 @@ def generar_ride(emisor, comprobante, detalles) -> bytes:
     if contacto_partes:
         datos_comprador.append([Paragraph('    '.join(contacto_partes), estilo_normal)])
 
+    if es_nc:
+        fecha_sustento = getattr(comprobante, 'fecha_emision_doc_sustento', None)
+        fecha_sustento_str = fecha_sustento.strftime('%d/%m/%Y') if fecha_sustento else fecha_emision
+        num_mod = getattr(comprobante, 'num_doc_modificado', '') or '—'
+        motivo_mod = getattr(comprobante, 'motivo_modificacion', '') or '—'
+        datos_comprador.append([
+            Paragraph(
+                f'<b>Comprobante que se modifica:</b> FACTURA {num_mod}    '
+                f'<b>Fecha Emisión (Sustento):</b> {fecha_sustento_str}',
+                estilo_normal,
+            )
+        ])
+        datos_comprador.append([
+            Paragraph(f'<b>Razón de Modificación:</b> {motivo_mod}', estilo_normal)
+        ])
+
     tabla_comprador = Table(datos_comprador, colWidths=[180 * mm])
     tabla_comprador.setStyle(TableStyle([
         ('BOX', (0, 0), (-1, -1), 0.5, colors.black),
@@ -233,22 +251,7 @@ def generar_ride(emisor, comprobante, detalles) -> bytes:
     elementos.append(tabla_detalle)
     elementos.append(Spacer(1, 4 * mm))
 
-    # ---- Totales + forma de pago, lado a lado ----
-    pagos = comprobante.payload_original.get('pagos', [])
-    filas_pago = [[Paragraph('<b>Forma de Pago</b>', estilo_normal), Paragraph('<b>Valor</b>', estilo_normal)]]
-    for p in pagos:
-        codigo_fp = str(p.get('forma_pago', ''))
-        etiqueta_fp = NOMBRES_FORMAS_PAGO.get(codigo_fp, codigo_fp)
-        filas_pago.append([Paragraph(etiqueta_fp, estilo_pequeno), f"{float(p.get('total', 0)):.2f}"])
-
-    tabla_pagos = Table(filas_pago, colWidths=[58 * mm, 25 * mm])
-    tabla_pagos.setStyle(TableStyle([
-        ('GRID', (0, 0), (-1, -1), 0.4, colors.grey),
-        ('FONTSIZE', (0, 0), (-1, -1), 8),
-        ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
-        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-    ]))
-
+    # ---- Totales (+ forma de pago solo para Facturas) ----
     filas_totales = [
         ['Subtotal sin impuestos:', f'{comprobante.total_sin_impuestos:.2f}'],
         ['Total descuento:', f'{total_descuento:.2f}'],
@@ -265,7 +268,36 @@ def generar_ride(emisor, comprobante, detalles) -> bytes:
         ('BACKGROUND', (0, idx_total), (-1, idx_total), colors.HexColor('#ecf0f1')),
     ]))
 
-    tabla_pie = Table([[tabla_pagos, tabla_totales]], colWidths=[95 * mm, 85 * mm])
+    if es_nc:
+        info_adicional_pie = [
+            [Paragraph('<b>Información del Documento Sustento</b>', estilo_normal)],
+            [Paragraph(f"Factura modificada: {getattr(comprobante, 'num_doc_modificado', '') or '—'}", estilo_pequeno)],
+            [Paragraph(f"Motivo: {getattr(comprobante, 'motivo_modificacion', '') or '—'}", estilo_pequeno)],
+        ]
+        tabla_izq = Table(info_adicional_pie, colWidths=[83 * mm])
+        tabla_izq.setStyle(TableStyle([
+            ('BOX', (0, 0), (-1, -1), 0.4, colors.grey),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('TOPPADDING', (0, 0), (-1, -1), 3),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+        ]))
+    else:
+        pagos = comprobante.payload_original.get('pagos', [])
+        filas_pago = [[Paragraph('<b>Forma de Pago</b>', estilo_normal), Paragraph('<b>Valor</b>', estilo_normal)]]
+        for p in pagos:
+            codigo_fp = str(p.get('forma_pago', ''))
+            etiqueta_fp = NOMBRES_FORMAS_PAGO.get(codigo_fp, codigo_fp)
+            filas_pago.append([Paragraph(etiqueta_fp, estilo_pequeno), f"{float(p.get('total', 0)):.2f}"])
+
+        tabla_izq = Table(filas_pago, colWidths=[58 * mm, 25 * mm])
+        tabla_izq.setStyle(TableStyle([
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.grey),
+            ('FONTSIZE', (0, 0), (-1, -1), 8),
+            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ]))
+
+    tabla_pie = Table([[tabla_izq, tabla_totales]], colWidths=[95 * mm, 85 * mm])
     tabla_pie.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP')]))
     elementos.append(tabla_pie)
 

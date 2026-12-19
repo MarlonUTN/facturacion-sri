@@ -17,7 +17,11 @@ class EstablecimientoAdmin(admin.ModelAdmin):
 
 @admin.register(PuntoEmision)
 class PuntoEmisionAdmin(admin.ModelAdmin):
-    list_display = ('establecimiento', 'codigo', 'descripcion', 'secuencial_siguiente', 'es_principal', 'activo')
+    list_display = (
+        'establecimiento', 'codigo', 'descripcion',
+        'secuencial_siguiente', 'secuencial_nota_credito_siguiente',
+        'es_principal', 'activo',
+    )
     list_filter = ('es_principal', 'activo')
     search_fields = ('codigo', 'descripcion', 'establecimiento__emisor__ruc')
 

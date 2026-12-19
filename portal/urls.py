@@ -21,6 +21,7 @@ from .views_facturacion import (
     DescargarRidePortalView,
     DescargarXmlPortalView,
     NuevaFacturaManualView,
+    NuevaNotaCreditoManualView,
     ReenviarCorreoPortalView,
     ReintentarSriPortalView,
 )
@@ -79,6 +80,7 @@ urlpatterns = [
 
     # Emision Manual e Historial de Comprobantes
     path('portal/facturas/nueva/', NuevaFacturaManualView.as_view(), name='nueva_factura'),
+    path('portal/notas-credito/nueva/', NuevaNotaCreditoManualView.as_view(), name='nueva_nota_credito'),
     path('portal/comprobantes/', ComprobanteListView.as_view(), name='comprobantes_lista'),
     path('portal/comprobantes/<int:comprobante_id>/', ComprobanteDetalleView.as_view(), name='comprobante_detalle'),
     path('portal/comprobantes/<int:comprobante_id>/ride/', DescargarRidePortalView.as_view(), name='comprobante_ride'),

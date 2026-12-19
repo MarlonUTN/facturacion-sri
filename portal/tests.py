@@ -480,3 +480,121 @@ class Fase3CatalogosEmisionHistorialTests(TestCase):
 
         resp_hist_b = self.client.get(reverse('portal:comprobantes_lista'))
         self.assertNotContains(resp_hist_b, 'MINIMARKET EL SOL')
+
+    def test_flujo_portal_notas_credito_parcial_total_kpis_y_aislamiento(self):
+        from django.core import mail
+        from unittest.mock import patch
+        import json
+
+        self.client.force_login(self.user_a)
+
+        # 1. Emitimos una factura autorizada de 2 unidades x $20.00 + 15% IVA = $46.00
+        items_fac = json.dumps([
+            {
+                'codigo': 'LIC-POS',
+                'descripcion': 'Licencia Terminal POS',
+                'cantidad': 2,
+                'precio_unitario_sin_impuesto': 20.00,
+                'descuento': 0,
+                'codigo_porcentaje_iva': '4',
+            }
+        ])
+        with patch('comprobantes.services.emision.procesar_comprobante_completo') as mock_sri:
+            mock_sri.return_value = {
+                'estado_final': 'AUTORIZADO',
+                'numero_autorizacion': '1912202601171234567800110010010000000011234567815',
+                'fecha_autorizacion': '2026-12-19T10:00:00-05:00',
+                'comprobante_autorizado': '',
+                'mensajes': [],
+            }
+            self.client.post(
+                reverse('portal:nueva_factura'),
+                {
+                    'punto_emision_id': str(self.punto_a.id),
+                    'es_consumidor_final': '0',
+                    'tipo_identificacion': '04',
+                    'identificacion': '1792233445001',
+                    'razon_social': 'FERRETERÍA CENTRAL S.A.',
+                    'email': 'pagos@ferreteriacentral.ec',
+                    'direccion': 'Quito',
+                    'telefono': '0991112223',
+                    'forma_pago': '20',
+                    'items_json': items_fac,
+                },
+            )
+
+        factura = Comprobante.objects.get(emisor=self.emisor_a, tipo_comprobante='01')
+        self.assertEqual(factura.importe_total, Decimal('46.00'))
+
+        # El detalle de la factura muestra el boton "Emitir Nota de Crédito"
+        resp_det_fac = self.client.get(reverse('portal:comprobante_detalle', args=[factura.id]))
+        self.assertContains(resp_det_fac, 'Emitir Nota de Crédito')
+
+        # 2. Abrir pantalla de Nueva Nota de Credito preseleccionando ?factura=<id>
+        resp_form_nc = self.client.get(reverse('portal:nueva_nota_credito') + f'?factura={factura.id}')
+        self.assertEqual(resp_form_nc.status_code, 200)
+        self.assertContains(resp_form_nc, '001-001-000000001')
+        self.assertEqual(
+            resp_form_nc.context['facturas_elegibles'][0]['razon_social'],
+            'FERRETERÍA CENTRAL S.A.',
+        )
+
+        # 3. Emitir Nota de Credito parcial por 1 unidad ($23.00)
+        items_nc_1 = json.dumps([
+            {
+                'codigo': 'LIC-POS',
+                'descripcion': 'Licencia Terminal POS',
+                'cantidad': 1,
+                'precio_unitario_sin_impuesto': 20.00,
+                'descuento': 0,
+                'codigo_porcentaje_iva': '4',
+            }
+        ])
+        mail.outbox.clear()
+        with patch('comprobantes.services.emision.procesar_comprobante_completo') as mock_sri:
+            mock_sri.return_value = {
+                'estado_final': 'AUTORIZADO',
+                'numero_autorizacion': '1912202604171234567800110010010000000011234567818',
+                'fecha_autorizacion': '2026-12-19T11:00:00-05:00',
+                'comprobante_autorizado': '',
+                'mensajes': [],
+            }
+            resp_emitir_nc1 = self.client.post(
+                reverse('portal:nueva_nota_credito'),
+                {
+                    'punto_emision_id': str(self.punto_a.id),
+                    'modo_sustento': 'interna',
+                    'factura_id': str(factura.id),
+                    'motivo': 'Devolución parcial de 1 terminal',
+                    'email': 'pagos@ferreteriacentral.ec',
+                    'items_json': items_nc_1,
+                },
+            )
+
+        nc1 = Comprobante.objects.get(emisor=self.emisor_a, tipo_comprobante='04')
+        self.assertRedirects(resp_emitir_nc1, reverse('portal:comprobante_detalle', args=[nc1.id]))
+        self.assertEqual(nc1.importe_total, Decimal('23.00'))
+        self.assertEqual(nc1.num_doc_modificado, factura.numero_comprobante)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('Nota de Crédito Electrónica', mail.outbox[0].subject)
+
+        # La factura ahora refleja acreditacion parcial ($23.00) y saldo $23.00
+        resp_det_fac_2 = self.client.get(reverse('portal:comprobante_detalle', args=[factura.id]))
+        self.assertContains(resp_det_fac_2, 'Acreditada parcialmente')
+        self.assertContains(resp_det_fac_2, 'Devolución parcial de 1 terminal')
+
+        # Dashboard calcula facturado ($46.00), notas de credito ($23.00) y neto ($23.00) sin mezclar ventas
+        resp_dash = self.client.get(reverse('portal:dashboard'))
+        self.assertEqual(resp_dash.context['resumen']['monto_autorizado'], Decimal('46.00'))
+        self.assertEqual(resp_dash.context['resumen']['monto_notas_credito'], Decimal('23.00'))
+        self.assertEqual(resp_dash.context['resumen']['monto_neto'], Decimal('23.00'))
+
+        # Filtro del historial por tipo='04' muestra solo Notas de Credito
+        resp_lista_nc = self.client.get(reverse('portal:comprobantes_lista'), {'tipo': '04'})
+        self.assertEqual(len(resp_lista_nc.context['comprobantes']), 1)
+        self.assertEqual(resp_lista_nc.context['comprobantes'][0].id, nc1.id)
+
+        # 4. Aislamiento cross-tenant: Emisor B recibe 404 si intenta abrir ?factura=<id de Emisor A>
+        self.client.force_login(self.user_b)
+        resp_ajena = self.client.get(reverse('portal:nueva_nota_credito') + f'?factura={factura.id}')
+        self.assertEqual(resp_ajena.status_code, 404)

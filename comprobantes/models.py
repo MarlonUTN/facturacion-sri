@@ -1,13 +1,24 @@
+from decimal import Decimal
 from django.db import models
+from django.db.models import Sum
 from django.core.serializers.json import DjangoJSONEncoder
 from emisores.models import Emisor
 
 
 class Comprobante(models.Model):
     """
-    Un comprobante electronico (por ahora factura, codDoc='01').
+    Un comprobante electronico ante el SRI:
+      - Factura (codDoc='01')
+      - Nota de Credito (codDoc='04')
     Puede originarse desde el POS via API o desde el Portal Web del Facturador.
     """
+
+    TIPO_FACTURA = '01'
+    TIPO_NOTA_CREDITO = '04'
+    TIPO_CHOICES = [
+        (TIPO_FACTURA, 'Factura'),
+        (TIPO_NOTA_CREDITO, 'Nota de Crédito'),
+    ]
 
     ESTADO_CREADO = 'CREADO'
     ESTADO_FIRMADO = 'FIRMADO'
@@ -27,6 +38,13 @@ class Comprobante(models.Model):
     ]
 
     emisor = models.ForeignKey(Emisor, on_delete=models.PROTECT, related_name='comprobantes')
+    tipo_comprobante = models.CharField(
+        max_length=2,
+        choices=TIPO_CHOICES,
+        default=TIPO_FACTURA,
+        db_default=TIPO_FACTURA,
+        db_index=True,
+    )
     punto_emision = models.ForeignKey(
         'emisores.PuntoEmision',
         on_delete=models.SET_NULL,
@@ -34,6 +52,19 @@ class Comprobante(models.Model):
         blank=True,
         related_name='comprobantes',
     )
+
+    # Documento sustento modificado (aplicable a Notas de Credito, codDoc='04')
+    comprobante_modificado = models.ForeignKey(
+        'self',
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='notas_credito',
+    )
+    cod_doc_modificado = models.CharField(max_length=2, blank=True, default='', db_default='')
+    num_doc_modificado = models.CharField(max_length=17, blank=True, default='', db_default='')
+    fecha_emision_doc_sustento = models.DateField(null=True, blank=True)
+    motivo_modificacion = models.CharField(max_length=300, blank=True, default='', db_default='')
 
     # Snapshot de la serie y sucursal al momento de emitir (inmutable ante cambios futuros)
     codigo_establecimiento = models.CharField(max_length=3, blank=True, default='', db_default='')
@@ -107,8 +138,62 @@ class Comprobante(models.Model):
         cod_pto = self.codigo_punto_emision or self.emisor.codigo_punto_emision
         return f'{cod_estab}-{cod_pto}-{str(self.secuencial).zfill(9)}'
 
+    @property
+    def es_factura(self) -> bool:
+        return self.tipo_comprobante == self.TIPO_FACTURA
+
+    @property
+    def es_nota_credito(self) -> bool:
+        return self.tipo_comprobante == self.TIPO_NOTA_CREDITO
+
+    @property
+    def etiqueta_tipo(self) -> str:
+        return 'Nota de Crédito' if self.es_nota_credito else 'Factura'
+
+    @property
+    def titulo_ride(self) -> str:
+        return 'NOTA DE CRÉDITO' if self.es_nota_credito else 'FACTURA'
+
+    @property
+    def es_comprador_consumidor_final(self) -> bool:
+        return (
+            self.tipo_identificacion_comprador == '07'
+            or (self.identificacion_comprador or '').strip() == '9999999999999'
+            or (self.razon_social_comprador or '').strip().upper() == 'CONSUMIDOR FINAL'
+        )
+
+    @property
+    def monto_acreditado(self) -> Decimal:
+        """Suma de Notas de Crédito AUTORIZADAS aplicadas sobre esta factura."""
+        if not self.pk or not self.es_factura:
+            return Decimal('0.00')
+        agregado = self.notas_credito.filter(
+            estado=self.ESTADO_AUTORIZADO,
+        ).aggregate(total=Sum('importe_total'))
+        total = agregado['total']
+        if total is None:
+            return Decimal('0.00')
+        return Decimal(total).quantize(Decimal('0.01'))
+
+    @property
+    def saldo_disponible_nc(self) -> Decimal:
+        """Saldo restante de la factura susceptible de devolución mediante Nota de Crédito."""
+        if not self.es_factura:
+            return Decimal('0.00')
+        restante = (Decimal(self.importe_total or 0) - self.monto_acreditado).quantize(Decimal('0.01'))
+        return restante if restante > Decimal('0.00') else Decimal('0.00')
+
+    @property
+    def puede_emitir_nota_credito(self) -> bool:
+        return (
+            self.es_factura
+            and self.estado == self.ESTADO_AUTORIZADO
+            and not self.es_comprador_consumidor_final
+            and self.saldo_disponible_nc > Decimal('0.00')
+        )
+
     def __str__(self):
-        return f'Factura {self.numero_comprobante} - {self.emisor.ruc} ({self.estado})'
+        return f'{self.etiqueta_tipo} {self.numero_comprobante} - {self.emisor.ruc} ({self.estado})'
 
 
 class DetalleComprobante(models.Model):

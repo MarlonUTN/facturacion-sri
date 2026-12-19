@@ -360,10 +360,17 @@
           {{ form_punto.descripcion }}
         </div>
         <div>
-          <label class="mb-1 block text-xs font-semibold text-slate-700">Próximo Secuencial *</label>
+          <label class="mb-1 block text-xs font-semibold text-slate-700">Próx. Secuencial Factura *</label>
           {{ form_punto.secuencial_siguiente }}
           {% if form_punto.secuencial_siguiente.errors %}
             <p class="mt-1 text-xs text-rose-600">{{ form_punto.secuencial_siguiente.errors|striptags }}</p>
+          {% endif %}
+        </div>
+        <div>
+          <label class="mb-1 block text-xs font-semibold text-slate-700">Próx. Secuencial Nota Crédito</label>
+          {{ form_punto.secuencial_nota_credito_siguiente }}
+          {% if form_punto.secuencial_nota_credito_siguiente.errors %}
+            <p class="mt-1 text-xs text-rose-600">{{ form_punto.secuencial_nota_credito_siguiente.errors|striptags }}</p>
           {% endif %}
         </div>
         <div class="flex flex-wrap items-center justify-between gap-4 sm:col-span-4">
@@ -442,19 +449,22 @@
                     {% endif %}
                   </div>
 
-                  <div class="flex items-center gap-4">
+                  <div class="flex flex-wrap items-center gap-4">
                     <span class="font-mono text-slate-600">
-                      Próxima factura: <strong class="text-slate-900">{{ pto.secuencial_siguiente|stringformat:"09d" }}</strong>
+                      Próx. Factura: <strong class="text-slate-900">{{ pto.secuencial_siguiente|stringformat:"09d" }}</strong>
+                    </span>
+                    <span class="font-mono text-slate-600">
+                      Próx. NC: <strong class="text-slate-900">{{ pto.secuencial_nota_credito_siguiente|stringformat:"09d" }}</strong>
                     </span>
                     <button type="button" @click="editPto = !editPto" class="font-semibold text-indigo-600 hover:underline">
-                      Configurar secuencial
+                      Configurar secuenciales
                     </button>
                   </div>
                 </div>
 
-                <!-- Edicion inline del Punto de Emision / Secuencial -->
+                <!-- Edicion inline del Punto de Emision / Secuenciales -->
                 <form x-show="editPto" x-cloak method="post" action="{% url 'portal:editar_punto_emision' pto.id %}"
-                      class="mt-2.5 grid grid-cols-1 gap-3 rounded-lg bg-indigo-50/50 p-3 sm:grid-cols-4">
+                      class="mt-2.5 grid grid-cols-1 gap-3 rounded-lg bg-indigo-50/50 p-3 sm:grid-cols-5">
                   {% csrf_token %}
                   <input type="hidden" name="establecimiento" value="{{ est.id }}">
                   <div>
@@ -468,8 +478,13 @@
                            class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
                   </div>
                   <div>
-                    <label class="block text-[11px] font-semibold text-slate-600">Próximo Secuencial</label>
+                    <label class="block text-[11px] font-semibold text-slate-600">Próx. Sec. Factura</label>
                     <input type="number" name="secuencial_siguiente" value="{{ pto.secuencial_siguiente }}" min="1"
+                           class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600">Próx. Sec. Nota Crédito</label>
+                    <input type="number" name="secuencial_nota_credito_siguiente" value="{{ pto.secuencial_nota_credito_siguiente }}" min="1"
                            class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs">
                   </div>
                   <div class="flex flex-col justify-end gap-2">

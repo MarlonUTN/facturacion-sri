@@ -3,9 +3,11 @@ Estimado/a {{ comprobante.razon_social_comprador }},
 {{ nombre_emisor }} (RUC: {{ emisor.ruc }}) le informa que se ha emitido su comprobante electronico autorizado por el SRI.
 
 Detalle del comprobante:
-- Tipo de documento: FACTURA
+- Tipo de documento: {{ tipo_doc_titulo }}
 - Numero: {{ numero_factura }}
-- Fecha de emision: {{ fecha_emision }}
+{% if es_nota_credito %}- Factura modificada: {{ comprobante.num_doc_modificado }}
+- Motivo: {{ comprobante.motivo_modificacion }}
+{% endif %}- Fecha de emision: {{ fecha_emision }}
 - Fecha de autorizacion: {{ fecha_autorizacion }}
 - Ambiente: {{ ambiente_texto }}
 - Clave de acceso: {{ comprobante.clave_acceso }}

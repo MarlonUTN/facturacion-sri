@@ -301,3 +301,287 @@ class EmailComprobanteTests(TestCase):
         self.assertEqual(resp.status_code, 502)
         self.assertFalse(resp.data['email_sent'])
         self.assertIn('Gmail API HTTP 503', resp.data['email_error'])
+
+
+@override_settings(EMAIL_ASYNC_ENABLED=False)
+class NotaCreditoAPITests(TestCase):
+    def setUp(self):
+        from cryptography.fernet import Fernet
+        from emisores.tests import generar_p12_prueba
+
+        self.fernet_key = Fernet.generate_key().decode()
+        self.override = override_settings(FERNET_MASTER_KEY=self.fernet_key)
+        self.override.enable()
+
+        self.emisor = Emisor.objects.create(
+            ruc='1790012345001',
+            razon_social='COMERCIAL DEMO S.A.',
+            nombre_comercial='TIENDA DEMO',
+            direccion_matriz='Av. Amazonas N34-123',
+            direccion_establecimiento='Av. Amazonas N34-123',
+            codigo_establecimiento='001',
+            codigo_punto_emision='002',
+            contribuyente_especial='5368',
+            obligado_contabilidad=True,
+            ambiente=Emisor.AMBIENTE_PRUEBAS,
+        )
+        p12_bytes = generar_p12_prueba(password='ClaveTest123!', cn_titular='COMERCIAL DEMO S.A.')
+        self.emisor.cargar_certificado_p12(p12_bytes, 'ClaveTest123!')
+
+        self.client_api = APIClient()
+        self.client_api.credentials(HTTP_AUTHORIZATION=f'ApiKey {self.emisor.api_key}')
+
+    def tearDown(self):
+        self.override.disable()
+
+    def _emitir_factura_base(
+        self,
+        *,
+        referencia='VENTA-POS-100',
+        es_cf=False,
+        estado_sri='AUTORIZADO',
+    ) -> dict:
+        cliente = (
+            {
+                'tipo_identificacion': '07',
+                'identificacion': '9999999999999',
+                'razon_social': 'CONSUMIDOR FINAL',
+            }
+            if es_cf
+            else {
+                'tipo_identificacion': '05',
+                'identificacion': '1710034065',
+                'razon_social': 'María Gómez',
+                'direccion': 'Av. Colón E4-10',
+                'email': 'maria.gomez@cliente.ec',
+                'telefono': '0998877665',
+            }
+        )
+        payload = {
+            'referencia_externa': referencia,
+            'cliente': cliente,
+            'items': [
+                {
+                    'codigo': 'PROD-A',
+                    'descripcion': 'Audífonos Inalámbricos',
+                    'cantidad': '2.00',
+                    'precio_unitario_sin_impuesto': '10.00',
+                    'tiene_iva': True,
+                    'descuento': '0.00',
+                }
+            ],
+            'pagos': [{'forma_pago': 'efectivo', 'total': '23.00'}],
+        }
+        with patch('comprobantes.services.emision.procesar_comprobante_completo') as mock_sri:
+            mock_sri.return_value = {
+                'estado_final': estado_sri,
+                'numero_autorizacion': '1912202601179001234500110010020000000011234567811' if estado_sri == 'AUTORIZADO' else '',
+                'fecha_autorizacion': '2026-12-19T11:40:00-05:00' if estado_sri == 'AUTORIZADO' else '',
+                'comprobante_autorizado': '',
+                'mensajes': [] if estado_sri == 'AUTORIZADO' else ['ERROR PRUEBA'],
+            }
+            resp = self.client_api.post('/api/comprobantes/emitir/', payload, format='json')
+        self.assertEqual(resp.status_code, 201)
+        return resp.data
+
+    def test_devolucion_total_automatica_xml_xsd_firma_secuenciales_ride_y_correo(self):
+        from lxml import etree
+
+        fac_data = self._emitir_factura_base(referencia='VENTA-TOTAL-01')
+        factura_id = fac_data['id']
+        mail.outbox.clear()
+
+        with patch('comprobantes.services.emision.procesar_comprobante_completo') as mock_sri:
+            mock_sri.return_value = {
+                'estado_final': 'AUTORIZADO',
+                'numero_autorizacion': '1912202604179001234500110010020000000018765432115',
+                'fecha_autorizacion': '2026-12-19T12:00:00-05:00',
+                'comprobante_autorizado': '',
+                'mensajes': [],
+            }
+            # Sin enviar `items`, el POS solicita cancelacion / devolucion total
+            resp_nc = self.client_api.post(
+                f'/api/comprobantes/{factura_id}/nota-credito/',
+                {
+                    'referencia_externa': 'DEV-POS-TOTAL-01',
+                    'motivo': 'Devolución total de mercadería por cliente',
+                },
+                format='json',
+            )
+
+        self.assertEqual(resp_nc.status_code, 201)
+        self.assertEqual(resp_nc.data['tipo_comprobante'], '04')
+        self.assertEqual(resp_nc.data['estado'], 'AUTORIZADO')
+        self.assertEqual(resp_nc.data['secuencial'], '000000001')
+        self.assertEqual(resp_nc.data['num_doc_modificado'], '001-002-000000001')
+        self.assertEqual(resp_nc.data['importe_total'], '23.00')
+        # Digitos 9 y 10 (indice 8:10) de la clave de acceso deben ser '04'
+        self.assertEqual(resp_nc.data['clave_acceso'][8:10], '04')
+
+        nc_obj = Comprobante.objects.get(pk=resp_nc.data['id'])
+        # Verifica estructura y secuencia XSD estricta NotaCredito_V1.1.0.xsd
+        raiz = etree.fromstring(nc_obj.xml_generado.encode('utf-8'))
+        self.assertEqual(raiz.tag, 'notaCredito')
+        self.assertEqual(raiz.attrib.get('version'), '1.1.0')
+        self.assertEqual(raiz.findtext('infoTributaria/codDoc'), '04')
+
+        info_nc = raiz.find('infoNotaCredito')
+        tags_info_nc = [el.tag for el in info_nc]
+        self.assertEqual(
+            tags_info_nc,
+            [
+                'fechaEmision',
+                'dirEstablecimiento',
+                'tipoIdentificacionComprador',
+                'razonSocialComprador',
+                'identificacionComprador',
+                'contribuyenteEspecial',
+                'obligadoContabilidad',
+                'codDocModificado',
+                'numDocModificado',
+                'fechaEmisionDocSustento',
+                'totalSinImpuestos',
+                'valorModificacion',
+                'moneda',
+                'totalConImpuestos',
+                'motivo',
+            ],
+        )
+        self.assertEqual(info_nc.findtext('codDocModificado'), '01')
+        self.assertEqual(info_nc.findtext('numDocModificado'), '001-002-000000001')
+        self.assertEqual(info_nc.findtext('valorModificacion'), '23.00')
+        self.assertEqual(raiz.findtext('detalles/detalle/codigoInterno'), 'PROD-A')
+
+        # El XML firmado contiene Signature XAdES-BES
+        self.assertIn('Signature', nc_obj.xml_firmado)
+
+        # El secuencial de facturas NO se altero al emitir una Nota de Credito
+        punto = self.emisor.obtener_o_crear_punto_emision_principal()
+        punto.refresh_from_db()
+        self.assertEqual(punto.secuencial_siguiente, 2)
+        self.assertEqual(punto.secuencial_nota_credito_siguiente, 2)
+
+        # RIDE PDF de la Nota de Credito y correo automatico enviados
+        resp_ride = self.client_api.get(f'/api/comprobantes/{nc_obj.id}/ride/')
+        self.assertEqual(resp_ride.status_code, 200)
+        self.assertIn('nota_credito_000000001.pdf', resp_ride['Content-Disposition'])
+        self.assertTrue(resp_ride.content.startswith(b'%PDF'))
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('Nota de Crédito Electrónica No. 001-002-000000001', mail.outbox[0].subject)
+        self.assertIn('001-002-000000001', mail.outbox[0].body)
+
+        # Consulta de estado de la factura original refleja saldo 0.00
+        resp_det = self.client_api.get(f'/api/comprobantes/{factura_id}/')
+        self.assertEqual(resp_det.status_code, 200)
+        self.assertEqual(resp_det.data['monto_acreditado'], '23.00')
+        self.assertEqual(resp_det.data['saldo_disponible_nc'], '0.00')
+        self.assertFalse(resp_det.data['puede_emitir_nota_credito'])
+        self.assertEqual(len(resp_det.data['notas_credito']), 1)
+
+    def test_devoluciones_parciales_control_de_saldo_y_restricciones_sri(self):
+        # 1. Bloqueo sobre Consumidor Final
+        fac_cf = self._emitir_factura_base(referencia='VENTA-CF-01', es_cf=True)
+        resp_cf = self.client_api.post(
+            '/api/comprobantes/notas-credito/emitir/',
+            {'factura_id': fac_cf['id'], 'motivo': 'Intento inválido CF'},
+            format='json',
+        )
+        self.assertEqual(resp_cf.status_code, 400)
+        self.assertEqual(resp_cf.data['codigo'], 'consumidor_final_no_permitido')
+
+        # 2. Bloqueo sobre factura NO AUTORIZADA
+        fac_err = self._emitir_factura_base(referencia='VENTA-ERR-01', estado_sri='NO_AUTORIZADO')
+        resp_no_aut = self.client_api.post(
+            '/api/comprobantes/notas-credito/emitir/',
+            {'factura_id': fac_err['id'], 'motivo': 'Intento sobre no autorizada'},
+            format='json',
+        )
+        self.assertEqual(resp_no_aut.status_code, 400)
+        self.assertEqual(resp_no_aut.data['codigo'], 'factura_no_autorizada')
+
+        # 3. Devolucion parcial (1 unidad de 2 = $11.50) por referencia_externa del POS
+        fac_ok = self._emitir_factura_base(referencia='VENTA-PARCIAL-01')
+        with patch('comprobantes.services.emision.procesar_comprobante_completo') as mock_sri:
+            mock_sri.return_value = {
+                'estado_final': 'AUTORIZADO',
+                'numero_autorizacion': '1912202604179001234500110010020000000018765432115',
+                'fecha_autorizacion': '2026-12-19T12:10:00-05:00',
+                'comprobante_autorizado': '',
+                'mensajes': [],
+            }
+            resp_parcial_1 = self.client_api.post(
+                '/api/comprobantes/notas-credito/emitir/',
+                {
+                    'referencia_externa': 'NC-PARCIAL-1',
+                    'factura_referencia_externa': 'VENTA-PARCIAL-01',
+                    'motivo': 'Devolución de 1 unidad defectuosa',
+                    'items': [
+                        {
+                            'codigo': 'PROD-A',
+                            'descripcion': 'Audífonos Inalámbricos',
+                            'cantidad': '1.00',
+                            'precio_unitario_sin_impuesto': '10.00',
+                            'tiene_iva': True,
+                        }
+                    ],
+                },
+                format='json',
+            )
+        self.assertEqual(resp_parcial_1.status_code, 201)
+        self.assertEqual(resp_parcial_1.data['importe_total'], '11.50')
+
+        # 4. Intentar acreditar las 2 unidades ahora ($23.00 > saldo $11.50) se bloquea sin gastar secuencial
+        punto = self.emisor.obtener_o_crear_punto_emision_principal()
+        punto.refresh_from_db()
+        sec_antes = punto.secuencial_nota_credito_siguiente
+
+        resp_exceso = self.client_api.post(
+            '/api/comprobantes/notas-credito/emitir/',
+            {
+                'factura_referencia_externa': 'VENTA-PARCIAL-01',
+                'motivo': 'Intento que excede saldo',
+            },
+            format='json',
+        )
+        self.assertEqual(resp_exceso.status_code, 400)
+        self.assertEqual(resp_exceso.data['codigo'], 'monto_excede_factura')
+        punto.refresh_from_db()
+        self.assertEqual(punto.secuencial_nota_credito_siguiente, sec_antes)
+
+        # 5. Nota de Credito sobre factura externa (sistema anterior)
+        with patch('comprobantes.services.emision.procesar_comprobante_completo') as mock_sri:
+            mock_sri.return_value = {
+                'estado_final': 'AUTORIZADO',
+                'numero_autorizacion': '1912202604179001234500110010020000000028765432116',
+                'fecha_autorizacion': '2026-12-19T12:20:00-05:00',
+                'comprobante_autorizado': '',
+                'mensajes': [],
+            }
+            resp_ext = self.client_api.post(
+                '/api/comprobantes/notas-credito/emitir/',
+                {
+                    'num_doc_modificado': '001-001-000000999',
+                    'fecha_emision_doc_sustento': '2026-11-15',
+                    'motivo': 'Devolución factura sistema anterior',
+                    'cliente': {
+                        'tipo_identificacion': '04',
+                        'identificacion': '1792233445001',
+                        'razon_social': 'DISTRIBUIDORA NORTE S.A.',
+                        'email': 'compras@distnorte.ec',
+                    },
+                    'items': [
+                        {
+                            'codigo': 'EXT-01',
+                            'descripcion': 'Mercadería lote anterior',
+                            'cantidad': '1',
+                            'precio_unitario_sin_impuesto': '50.00',
+                            'codigo_porcentaje_iva': '4',
+                        }
+                    ],
+                },
+                format='json',
+            )
+        self.assertEqual(resp_ext.status_code, 201)
+        self.assertEqual(resp_ext.data['num_doc_modificado'], '001-001-000000999')
+        self.assertIsNone(resp_ext.data['comprobante_modificado_id'])
